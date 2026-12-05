@@ -1,0 +1,17 @@
+# Personal drive catalogs, scan reports, and logs (privacy & size)
+indexes/*.csv
+indexes/*.tmp
+reports/
+logs/
+
+# Compiled binaries and build artifacts
+gui/NasToolsApp.exe
+*.exe
+*.dll
+*.pdb
+*.tmp
+*.dpapi
+*.part_*
+
+# Scratch / test directories
+_test_*/
