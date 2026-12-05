@@ -26,6 +26,14 @@ if %ERRORLEVEL% NEQ 0 (
     pause
     exit /b 1
   )
+
+  rem Stop any lingering NasToolsApp.exe (e.g. during 15s idle shutdown) so output exe is unlocked
+  tasklist /FI "IMAGENAME eq NasToolsApp.exe" 2>nul | find /I "NasToolsApp.exe" >nul
+  if %ERRORLEVEL% EQU 0 (
+    taskkill /IM NasToolsApp.exe /F >nul 2>&1
+    timeout /t 1 /nobreak >nul
+  )
+
   "%CSC%" /nologo /target:winexe /warnaserror /optimize+ /out:"%EXE%" ^
     /reference:System.Web.Extensions.dll ^
     /reference:System.Windows.Forms.dll ^
