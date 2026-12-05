@@ -420,6 +420,14 @@ html, body {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+.chk-col {
+  width: 26px !important;
+  text-align: center !important;
+  padding: 0 2px !important;
+}
+.chk-col input { margin: 0; vertical-align: middle; cursor: pointer; }
+.ctx-item.danger { color: var(--rose); }
+.ctx-item.danger:hover { background: var(--rose-bg); color: var(--rose); }
 
 .name-cell { display: flex; align-items: center; gap: 5px; }
 .ico-dir { color: #D97706; flex-shrink: 0; }

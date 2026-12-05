@@ -84,6 +84,34 @@ namespace NasTools
         public long TotalBytes { get; set; }
     }
 
+    public class DuplicateFolderEntry
+    {
+        public string FolderPath { get; set; }
+        public int FileCount { get; set; }
+        public long TotalBytes { get; set; }
+        public string LastModified { get; set; }
+    }
+
+    public class DuplicateFolderGroup
+    {
+        public int GroupId { get; set; }
+        public long SizeBytes { get; set; }
+        public long WastedBytes { get; set; }
+        public int FileCountInside { get; set; }
+        public int CopyCount { get; set; }
+        public string FolderSignature { get; set; }
+        public List<DuplicateFolderEntry> Folders { get; set; }
+    }
+
+    public class DuplicateFolderScanResult
+    {
+        public long TotalFilesScanned { get; set; }
+        public long TotalFoldersChecked { get; set; }
+        public List<DuplicateFolderGroup> Groups { get; set; }
+        public long TotalExtraFolders { get; set; }
+        public long TotalWastedBytes { get; set; }
+    }
+
     public static class FastEngine
     {
         private static readonly HashSet<string> DefaultExcludedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -1202,6 +1230,310 @@ namespace NasTools
             }
             SaveMasterIndex(indexPath, map.Values);
             return addedOrUpdated;
+        }
+
+        public static int RemoveMasterIndexPaths(string indexPath, IEnumerable<string> relativePathsOrPrefixes)
+        {
+            if (!File.Exists(indexPath)) return 0;
+            var targets = new List<string>();
+            foreach (var p in relativePathsOrPrefixes)
+            {
+                if (!string.IsNullOrWhiteSpace(p)) targets.Add(p.Replace('/', '\\').Trim('\\'));
+            }
+            if (targets.Count == 0) return 0;
+
+            var existing = LoadMasterIndex(indexPath);
+            var kept = new List<IndexEntry>(existing.Count);
+            int removed = 0;
+
+            for (int i = 0; i < existing.Count; i++)
+            {
+                var e = existing[i];
+                string norm = (e.RelativePath ?? "").Replace('/', '\\').TrimStart('\\');
+                bool match = false;
+                for (int t = 0; t < targets.Count; t++)
+                {
+                    string tgt = targets[t];
+                    if (string.Equals(norm, tgt, StringComparison.OrdinalIgnoreCase) ||
+                        norm.StartsWith(tgt + "\\", StringComparison.OrdinalIgnoreCase))
+                    {
+                        match = true;
+                        break;
+                    }
+                }
+                if (match) removed++;
+                else kept.Add(e);
+            }
+
+            if (removed > 0) SaveMasterIndex(indexPath, kept);
+            return removed;
+        }
+
+        private class FolderBucket
+        {
+            public string FolderPath;
+            public long TotalBytes;
+            public List<ScannedFile> Files = new List<ScannedFile>();
+            public string StructureKey;
+            public string Signature;
+        }
+
+        public static DuplicateFolderScanResult FindDuplicateFolders(
+            string[] roots,
+            string[] extraExcludedDirs,
+            int maxThreads,
+            CancellationToken token,
+            Action<ProgressInfo> progress)
+        {
+            if (maxThreads < 1) maxThreads = 1;
+            long accessErrors;
+            List<string> errorMessages;
+
+            ReportProgress(progress, new ProgressInfo
+            {
+                Stage = "Scanning folder trees",
+                Percent = 10,
+                Message = "Walking directories and collecting folder sizes..."
+            });
+
+            var normalizedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < roots.Length; i++)
+            {
+                if (!string.IsNullOrWhiteSpace(roots[i]))
+                {
+                    normalizedRoots.Add(Path.GetFullPath(roots[i]).TrimEnd('\\'));
+                }
+            }
+
+            var allFiles = WalkFiles(
+                roots,
+                extraExcludedDirs,
+                new[] { "nas_master_index.csv", ".nas_master_index.csv" },
+                out accessErrors,
+                out errorMessages,
+                token,
+                progress);
+
+            token.ThrowIfCancellationRequested();
+
+            // Accumulate files into every ancestor folder strictly below the scanned root(s)
+            var folderMap = new Dictionary<string, FolderBucket>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < allFiles.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                ScannedFile f = allFiles[i];
+                string cur = Path.GetDirectoryName(f.FullPath);
+                while (!string.IsNullOrEmpty(cur))
+                {
+                    string clean = cur.TrimEnd('\\');
+                    if (normalizedRoots.Contains(clean)) break;
+                    if (clean.Length == 2 && clean[1] == ':') break; // Don't index drive root itself
+
+                    FolderBucket b;
+                    if (!folderMap.TryGetValue(clean, out b))
+                    {
+                        b = new FolderBucket { FolderPath = clean };
+                        folderMap[clean] = b;
+                    }
+                    b.TotalBytes += f.Size;
+                    b.Files.Add(f);
+
+                    DirectoryInfo parent = Directory.GetParent(cur);
+                    cur = parent != null ? parent.FullName : null;
+                }
+            }
+
+            // Stage 1: Group by (FileCount, TotalBytes)
+            var sizeCountGroups = folderMap.Values
+                .Where(b => b.Files.Count > 0 && b.TotalBytes > 0)
+                .GroupBy(b => b.Files.Count + "|" + b.TotalBytes)
+                .Where(g => g.Count() > 1)
+                .ToList();
+
+            // Stage 2: Check relative sub-path + size structure match before hashing any file
+            var candidateFolders = new List<FolderBucket>();
+            foreach (var grp in sizeCountGroups)
+            {
+                token.ThrowIfCancellationRequested();
+                foreach (var b in grp)
+                {
+                    int prefixLen = b.FolderPath.Length + 1;
+                    var relParts = new List<string>(b.Files.Count);
+                    for (int i = 0; i < b.Files.Count; i++)
+                    {
+                        var f = b.Files[i];
+                        string rel = f.FullPath.Length > prefixLen ? f.FullPath.Substring(prefixLen) : Path.GetFileName(f.FullPath);
+                        relParts.Add(rel.ToLowerInvariant() + "|" + f.Size);
+                    }
+                    relParts.Sort(StringComparer.Ordinal);
+                    b.StructureKey = string.Join("\n", relParts);
+                }
+
+                foreach (var subGrp in grp.GroupBy(x => x.StructureKey).Where(sg => sg.Count() > 1))
+                {
+                    candidateFolders.AddRange(subGrp);
+                }
+            }
+
+            // Stage 3: Hash unique files across candidate folders in parallel
+            var uniqueFilesToHash = new Dictionary<string, ScannedFile>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < candidateFolders.Count; i++)
+            {
+                var files = candidateFolders[i].Files;
+                for (int j = 0; j < files.Count; j++)
+                {
+                    if (!uniqueFilesToHash.ContainsKey(files[j].FullPath))
+                        uniqueFilesToHash[files[j].FullPath] = files[j];
+                }
+            }
+
+            long done = 0;
+            long totalHash = uniqueFilesToHash.Count;
+            ReportProgress(progress, new ProgressInfo
+            {
+                Stage = "Verifying duplicate folders",
+                Percent = 45,
+                ProcessedItems = 0,
+                TotalItems = totalHash,
+                Message = string.Format("Hashing {0:N0} files inside {1:N0} candidate folders...", totalHash, candidateFolders.Count)
+            });
+
+            if (totalHash > 0)
+            {
+                var po = new ParallelOptions { MaxDegreeOfParallelism = maxThreads, CancellationToken = token };
+                Parallel.ForEach(uniqueFilesToHash.Values, po, f =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    try { f.Sha256 = ComputeSha256(f.FullPath, token); }
+                    catch (OperationCanceledException) { throw; }
+                    catch { f.Sha256 = null; }
+
+                    long d = Interlocked.Increment(ref done);
+                    if (d % 20 == 0 || d == totalHash)
+                    {
+                        ReportProgress(progress, new ProgressInfo
+                        {
+                            Stage = "Verifying duplicate folders",
+                            Percent = 45.0 + (45.0 * d / Math.Max(1, totalHash)),
+                            ProcessedItems = d,
+                            TotalItems = totalHash,
+                            CurrentPath = f.FullPath,
+                            Message = string.Format("Verified {0:N0} of {1:N0} files", d, totalHash)
+                        });
+                    }
+                });
+            }
+
+            // Build cryptographic folder signatures
+            var validFolders = new List<FolderBucket>();
+            for (int i = 0; i < candidateFolders.Count; i++)
+            {
+                var b = candidateFolders[i];
+                int prefixLen = b.FolderPath.Length + 1;
+                var sigParts = new List<string>(b.Files.Count);
+                bool ok = true;
+                for (int j = 0; j < b.Files.Count; j++)
+                {
+                    var f = b.Files[j];
+                    if (string.IsNullOrEmpty(f.Sha256)) { ok = false; break; }
+                    string rel = f.FullPath.Length > prefixLen ? f.FullPath.Substring(prefixLen) : Path.GetFileName(f.FullPath);
+                    sigParts.Add(rel.ToLowerInvariant() + "|" + f.Size + "|" + f.Sha256);
+                }
+                if (!ok) continue;
+                sigParts.Sort(StringComparer.Ordinal);
+                using (var sha = SHA256.Create())
+                {
+                    byte[] raw = Encoding.UTF8.GetBytes(string.Join("\n", sigParts));
+                    b.Signature = BytesToHex(sha.ComputeHash(raw));
+                }
+                validFolders.Add(b);
+            }
+
+            var rawGroups = validFolders
+                .GroupBy(b => b.Signature)
+                .Where(g => g.Count() > 1)
+                .Select(g => g.OrderBy(x => x.FolderPath, StringComparer.OrdinalIgnoreCase).ToList())
+                .OrderByDescending(list => list[0].TotalBytes * (list.Count - 1))
+                .ToList();
+
+            // Suppress nested subfolders that are wholly contained inside an already-matched duplicate parent folder
+            var coveredFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var finalGroups = new List<DuplicateFolderGroup>();
+            int gid = 1;
+            long totalExtra = 0;
+            long totalWasted = 0;
+
+            foreach (var list in rawGroups)
+            {
+                bool allCovered = true;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (!IsDescendantOfAny(list[i].FolderPath, coveredFolders))
+                    {
+                        allCovered = false;
+                        break;
+                    }
+                }
+                if (allCovered) continue;
+
+                for (int i = 0; i < list.Count; i++)
+                    coveredFolders.Add(list[i].FolderPath);
+
+                long sz = list[0].TotalBytes;
+                long wasted = sz * (list.Count - 1);
+                totalExtra += (list.Count - 1);
+                totalWasted += wasted;
+
+                var entries = new List<DuplicateFolderEntry>(list.Count);
+                for (int i = 0; i < list.Count; i++)
+                {
+                    string mod = "";
+                    try { mod = Directory.GetLastWriteTime(list[i].FolderPath).ToString("yyyy-MM-dd HH:mm:ss"); } catch { }
+                    entries.Add(new DuplicateFolderEntry
+                    {
+                        FolderPath = list[i].FolderPath,
+                        FileCount = list[i].Files.Count,
+                        TotalBytes = list[i].TotalBytes,
+                        LastModified = mod
+                    });
+                }
+
+                finalGroups.Add(new DuplicateFolderGroup
+                {
+                    GroupId = gid++,
+                    SizeBytes = sz,
+                    WastedBytes = wasted,
+                    FileCountInside = list[0].Files.Count,
+                    CopyCount = list.Count,
+                    FolderSignature = list[0].Signature,
+                    Folders = entries
+                });
+            }
+
+            ReportProgress(progress, new ProgressInfo
+            {
+                Stage = "Completed",
+                Percent = 100,
+                Message = string.Format("Found {0:N0} duplicate folder groups", finalGroups.Count)
+            });
+
+            return new DuplicateFolderScanResult
+            {
+                TotalFilesScanned = allFiles.Count,
+                TotalFoldersChecked = folderMap.Count,
+                Groups = finalGroups,
+                TotalExtraFolders = totalExtra,
+                TotalWastedBytes = totalWasted
+            };
+        }
+
+        private static bool IsDescendantOfAny(string path, HashSet<string> parents)
+        {
+            foreach (var p in parents)
+            {
+                if (path.StartsWith(p + "\\", StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
         }
 
         private static string EscapeCsv(string value)

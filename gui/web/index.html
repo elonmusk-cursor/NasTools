@@ -49,7 +49,7 @@
     <main class="workspace">
       <!-- VIEW 1: DUAL-PANE SYNC (OneCommander + FileZilla inspired) -->
       <section id="view-sync" class="view active">
-        <div class="subbar">
+        <div class="subbar wrap">
           <div class="row-gap">
             <button id="btn-sync-preview" class="btn btn-primary">Preview (Compare)</button>
             <button id="btn-sync-run" class="btn btn-emerald">Sync New</button>
@@ -57,6 +57,11 @@
               <button id="sync-mode-copy" class="seg-btn active">Copy</button>
               <button id="sync-mode-move" class="seg-btn">Move</button>
             </div>
+            <div class="sep-v"></div>
+            <button id="btn-swap-panes" class="btn" title="Swap Left &amp; Right">&#8644; Swap</button>
+            <button id="btn-xfer-copy" class="btn" disabled>Copy Checked</button>
+            <button id="btn-xfer-move" class="btn" disabled>Move Checked</button>
+            <button id="btn-xfer-del" class="btn btn-danger" disabled>Delete Checked</button>
             <button id="btn-sync-cancel" class="btn btn-danger hidden">Cancel</button>
           </div>
           <div id="sync-summary-badges" class="row-gap tabular"></div>
@@ -79,6 +84,7 @@
               <table class="grid-table">
                 <thead>
                   <tr>
+                    <th class="chk-col"><input type="checkbox" id="left-chk-all" title="Select all"></th>
                     <th data-pane="left" data-sort="name" class="sortable">Name <span class="sort-ind" id="sort-left-name">&#9652;</span></th>
                     <th data-pane="left" data-sort="size" class="sortable num" style="width:86px">Size <span class="sort-ind" id="sort-left-size"></span></th>
                     <th data-pane="left" data-sort="modified" class="sortable" style="width:120px">Modified <span class="sort-ind" id="sort-left-modified"></span></th>
@@ -109,6 +115,7 @@
               <table class="grid-table">
                 <thead>
                   <tr>
+                    <th class="chk-col"><input type="checkbox" id="right-chk-all" title="Select all"></th>
                     <th data-pane="right" data-sort="name" class="sortable">Name <span class="sort-ind" id="sort-right-name">&#9652;</span></th>
                     <th data-pane="right" data-sort="size" class="sortable num" style="width:86px">Size <span class="sort-ind" id="sort-right-size"></span></th>
                     <th data-pane="right" data-sort="modified" class="sortable" style="width:120px">Modified <span class="sort-ind" id="sort-right-modified"></span></th>
@@ -130,8 +137,9 @@
             <div id="dup-drive-checks" class="row-gap"></div>
             <button id="btn-dup-add-folder" class="btn">+ Folder</button>
             <select id="dup-scan-mode" class="input-sm">
-              <option value="sha256" selected>Exact (SHA-256)</option>
-              <option value="exact_cached">Cached (BLAKE3)</option>
+              <option value="sha256" selected>Exact Files (SHA-256)</option>
+              <option value="duplicate_folders">Duplicate Folders</option>
+              <option value="exact_cached">Cached Files (BLAKE3)</option>
               <option value="similar_images">Similar Photos</option>
               <option value="similar_music">Similar Music</option>
               <option value="similar_videos">Similar Videos</option>
@@ -148,18 +156,26 @@
               <option value="copies">Sort: Copies</option>
               <option value="size">Sort: Size</option>
             </select>
-            <button id="btn-dup-open-html" class="btn hidden">Export HTML</button>
-            <select id="dup-past-reports" class="input-sm">
-              <option value="">Reports...</option>
-            </select>
           </div>
         </div>
         <div id="dup-custom-paths" class="subbar-chips hidden"></div>
+        <div id="dup-actions-bar" class="subbar hidden">
+          <div class="row-gap">
+            <button id="btn-dup-keep-oldest" class="btn btn-xs">Keep Oldest</button>
+            <button id="btn-dup-keep-newest" class="btn btn-xs">Keep Newest</button>
+            <button id="btn-dup-keep-shortest" class="btn btn-xs">Keep Shortest</button>
+            <button id="btn-dup-clear-sel" class="btn btn-xs">Clear</button>
+            <div class="sep-v"></div>
+            <button id="btn-dup-delete" class="btn btn-danger btn-xs" disabled>Delete Checked (Recycle Bin)</button>
+          </div>
+          <div id="dup-checked-info" class="muted tabular">0 checked</div>
+        </div>
 
         <div class="view-body-scroll">
           <table class="grid-table">
             <thead>
               <tr>
+                <th class="chk-col"></th>
                 <th style="width:128px">Group</th>
                 <th class="num" style="width:86px">Size</th>
                 <th class="num" style="width:60px">Copies</th>
@@ -351,6 +367,7 @@
   <div id="ctx-menu" class="ctx-menu hidden">
     <button id="ctx-open-explorer" class="ctx-item">Open in Explorer</button>
     <button id="ctx-copy-path" class="ctx-item">Copy Path</button>
+    <button id="ctx-recycle" class="ctx-item danger">Move to Recycle Bin</button>
   </div>
 
   <!-- Settings Modal -->

@@ -17,10 +17,12 @@
     dupJobId: null,
     dupPage: 1,
     dupCustomPaths: [],
+    dupChecked: {},
     ctxPath: "",
+    ctxJobId: "",
     panes: {
-      left: { path: "D:\\NAS_Staging", catalogId: "", subPath: "", offline: false, items: [], parentPath: null, sortCol: "name", sortAsc: true, selected: "", filter: "" },
-      right: { path: "", catalogId: "", subPath: "", offline: false, items: [], parentPath: null, sortCol: "name", sortAsc: true, selected: "", filter: "" }
+      left: { path: "D:\\NAS_Staging", catalogId: "", subPath: "", offline: false, items: [], parentPath: null, sortCol: "name", sortAsc: true, selected: "", filter: "", checked: {} },
+      right: { path: "", catalogId: "", subPath: "", offline: false, items: [], parentPath: null, sortCol: "name", sortAsc: true, selected: "", filter: "", checked: {} }
     }
   };
 
@@ -130,7 +132,6 @@
     var views = document.querySelectorAll(".view");
     for (var j = 0; j < views.length; j++) views[j].classList.toggle("active", views[j].id === "view-" + name);
     if (name === "catalog") loadCatalogs();
-    if (name === "duplicates") loadPastReports();
   }
 
   function switchDockTab(name) {
@@ -273,9 +274,109 @@
     state.panes[side].catalogId = "";
     state.panes[side].subPath = "";
     state.panes[side].path = p;
+    state.panes[side].checked = {};
     $(side + "-path").value = p;
     renderDriveBars();
+    updatePaneTransferButtons();
     refreshPane(side);
+  }
+
+  function swapPanes() {
+    var l = state.panes.left;
+    var r = state.panes.right;
+    state.panes.left = r;
+    state.panes.right = l;
+    state.panes.left.checked = {};
+    state.panes.right.checked = {};
+    state.previewStatusMap = {};
+
+    $("left-path").value = state.panes.left.offline
+      ? ("[" + state.panes.left.catalogId + "]\\" + state.panes.left.subPath)
+      : state.panes.left.path;
+    $("right-path").value = state.panes.right.offline
+      ? ("[" + state.panes.right.catalogId + "]\\" + state.panes.right.subPath)
+      : state.panes.right.path;
+    $("left-filter").value = state.panes.left.filter || "";
+    $("right-filter").value = state.panes.right.filter || "";
+
+    renderDriveBars();
+    updatePaneTransferButtons();
+    refreshPane("left");
+    refreshPane("right");
+    addLog("Swapped Left <-> Right panes.", "info");
+  }
+
+  function updatePaneTransferButtons() {
+    var lKeys = Object.keys(state.panes.left.checked);
+    var rKeys = Object.keys(state.panes.right.checked);
+    var lCnt = lKeys.length;
+    var rCnt = rKeys.length;
+    var total = lCnt + rCnt;
+
+    var copyBtn = $("btn-xfer-copy");
+    var moveBtn = $("btn-xfer-move");
+    var delBtn = $("btn-xfer-del");
+
+    if (lCnt > 0 && rCnt === 0 && !state.panes.right.offline && $("right-path").value.trim()) {
+      copyBtn.disabled = false;
+      moveBtn.disabled = false;
+      copyBtn.textContent = "Copy L\u2192R (" + lCnt + ")";
+      moveBtn.textContent = "Move L\u2192R (" + lCnt + ")";
+    } else if (rCnt > 0 && lCnt === 0 && !state.panes.left.offline && $("left-path").value.trim()) {
+      copyBtn.disabled = false;
+      moveBtn.disabled = false;
+      copyBtn.textContent = "Copy R\u2192L (" + rCnt + ")";
+      moveBtn.textContent = "Move R\u2192L (" + rCnt + ")";
+    } else {
+      copyBtn.disabled = true;
+      moveBtn.disabled = true;
+      copyBtn.textContent = "Copy Checked";
+      moveBtn.textContent = "Move Checked";
+    }
+
+    delBtn.disabled = total === 0;
+    delBtn.textContent = total > 0 ? ("Delete (" + total + ")") : "Delete Checked";
+  }
+
+  function transferChecked(action) {
+    var lKeys = Object.keys(state.panes.left.checked);
+    var rKeys = Object.keys(state.panes.right.checked);
+    var items = lKeys.length > 0 ? lKeys : rKeys;
+    var targetDir = lKeys.length > 0 ? $("right-path").value.trim() : $("left-path").value.trim();
+    if (items.length === 0 || !targetDir) return;
+
+    var perm = $("set-move-removal").value === "permanent";
+    if (action === "move" && perm && !confirm("Move is set to PERMANENT DELETE after copy. Continue?")) return;
+
+    api("POST", "/api/fs/transfer", {
+      action: action,
+      items: items,
+      targetDir: targetDir,
+      conflictPolicy: $("set-conflict").value,
+      deletePermanently: perm
+    }).then(function (job) {
+      state.panes.left.checked = {};
+      state.panes.right.checked = {};
+      updatePaneTransferButtons();
+      trackJob(job);
+      addLog((action === "move" ? "Move " : "Copy ") + items.length + " item(s) -> " + targetDir, "info");
+    }).catch(function (e) { addLog("ERR transfer: " + e.message, "err"); });
+  }
+
+  function deleteCheckedInPanes() {
+    var items = Object.keys(state.panes.left.checked).concat(Object.keys(state.panes.right.checked));
+    if (items.length === 0) return;
+    if (!confirm("Move " + items.length + " selected file(s)/folder(s) to the Windows Recycle Bin?")) return;
+
+    api("POST", "/api/fs/recycle", { paths: items, jobId: "" }).then(function (res) {
+      state.panes.left.checked = {};
+      state.panes.right.checked = {};
+      updatePaneTransferButtons();
+      addLog("Moved " + (res.recycledCount || 0) + " item(s) to Recycle Bin.", res.failedCount ? "warn" : "ok");
+      refreshPane("left");
+      refreshPane("right");
+      loadCatalogs();
+    }).catch(function (e) { addLog("ERR recycle: " + e.message, "err"); });
   }
 
   function refreshPane(side) {
@@ -316,7 +417,7 @@
     tbody.innerHTML = "";
 
     if (!data || !data.exists) {
-      tbody.innerHTML = '<tr><td colspan="4" class="muted">' + esc((data && data.error) || "Folder not found") + "</td></tr>";
+      tbody.innerHTML = '<tr><td colspan="5" class="muted">' + esc((data && data.error) || "Folder not found") + "</td></tr>";
       $(side + "-foot").textContent = "Not found";
       return;
     }
@@ -340,7 +441,7 @@
     });
 
     if (sorted.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="4" class="muted">' + (needle ? "No matches" : "Empty folder") + '</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="5" class="muted">' + (needle ? "No matches" : "Empty folder") + '</td></tr>';
     } else {
       var frag = document.createDocumentFragment();
       sorted.forEach(function (it) {
@@ -354,16 +455,28 @@
         else if (st === "InUse" || st === "IN-USE") tr.classList.add("row-inuse");
 
         var tagHtml = st ? renderStatusTag(st) : "";
+        var isChecked = !!p.checked[it.fullPath];
 
         var ico = it.isDir
           ? '<svg class="ico-dir" width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3.2l1.2 1.5H13.5A1.5 1.5 0 0 1 15 5v7.5A1.5 1.5 0 0 1 13.5 14h-11A1.5 1.5 0 0 1 1 12.5z"/></svg>'
           : '<svg class="ico-file" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M3.5 1.5h6l3 3v10h-9z"/></svg>';
 
         tr.innerHTML =
+          '<td class="chk-col"><input type="checkbox" class="pane-row-chk"' + (isChecked ? ' checked' : '') + (p.offline ? ' disabled' : '') + '></td>' +
           '<td><div class="name-cell">' + ico + '<span title="' + esc(it.name) + '">' + esc(it.name) + '</span></div></td>' +
           '<td class="num">' + (it.isDir ? "&lt;DIR&gt;" : fmtBytes(it.size)) + '</td>' +
           '<td class="muted tabular">' + esc(it.modified || "") + '</td>' +
           '<td>' + tagHtml + '</td>';
+
+        var cb = tr.querySelector(".pane-row-chk");
+        if (cb) {
+          cb.onclick = function (ev) {
+            ev.stopPropagation();
+            if (this.checked) p.checked[it.fullPath] = true;
+            else delete p.checked[it.fullPath];
+            updatePaneTransferButtons();
+          };
+        }
 
         tr.onclick = function () {
           p.selected = it.fullPath;
@@ -388,12 +501,30 @@
           tr.oncontextmenu = function (ev) {
             ev.preventDefault();
             tr.click();
-            showContextMenu(ev.clientX, ev.clientY, it.fullPath);
+            showContextMenu(ev.clientX, ev.clientY, it.fullPath, "");
           };
         }
         frag.appendChild(tr);
       });
       tbody.appendChild(frag);
+    }
+
+    var chkAll = $(side + "-chk-all");
+    if (chkAll) {
+      chkAll.disabled = !!p.offline;
+      chkAll.checked = false;
+      chkAll.onchange = function () {
+        var cbs = tbody.querySelectorAll(".pane-row-chk");
+        for (var i = 0; i < cbs.length; i++) {
+          if (cbs[i].disabled) continue;
+          cbs[i].checked = this.checked;
+        }
+        p.checked = {};
+        if (this.checked) {
+          sorted.forEach(function (it) { p.checked[it.fullPath] = true; });
+        }
+        updatePaneTransferButtons();
+      };
     }
 
     var modeTag = data.offline ? " [OFFLINE]" : "";
@@ -608,17 +739,54 @@
   function loadDuplicateResults(job) {
     state.dupJobId = job.id;
     state.dupPage = 1;
-    var s = job.summary || {};
-    var htmlBtn = $("btn-dup-open-html");
-    if (s.htmlReportPath) {
-      htmlBtn.classList.remove("hidden");
-      htmlBtn.onclick = function () { api("POST", "/api/system/open-report", { path: s.htmlReportPath }); };
-    }
+    state.dupChecked = {};
+    $("dup-actions-bar").classList.remove("hidden");
+    updateDupCheckedBar();
     fetchDuplicatePage();
-    loadPastReports();
   }
 
-  function fetchDuplicatePage() {
+  function updateDupCheckedBar() {
+    var keys = Object.keys(state.dupChecked);
+    var totalBytes = 0;
+    for (var i = 0; i < keys.length; i++) totalBytes += Number(state.dupChecked[keys[i]] || 0);
+    $("btn-dup-delete").disabled = keys.length === 0;
+    $("btn-dup-delete").textContent = keys.length > 0
+      ? ("Delete Checked (" + keys.length + " • " + fmtBytes(totalBytes) + ")")
+      : "Delete Checked (Recycle Bin)";
+    $("dup-checked-info").textContent = keys.length + " checked (" + fmtBytes(totalBytes) + ")";
+  }
+
+  function autoSelectDuplicates(strategy) {
+    if (!state.dupJobId) return;
+    api("GET", "/api/jobs/" + state.dupJobId + "/auto-select?strategy=" + encodeURIComponent(strategy)).then(function (res) {
+      state.dupChecked = {};
+      var paths = res.paths || [];
+      var avgSize = paths.length > 0 ? Math.round((res.totalBytes || 0) / paths.length) : 0;
+      for (var i = 0; i < paths.length; i++) state.dupChecked[paths[i]] = avgSize;
+      // Refresh visible checkboxes and exact sizes from current page
+      fetchDuplicatePage(res.totalBytes);
+      addLog("Auto-selected " + paths.length + " extra copies (" + strategy + " kept).", "info");
+    }).catch(function (e) { addLog("ERR auto-select: " + e.message, "err"); });
+  }
+
+  function deleteCheckedDuplicates() {
+    var paths = Object.keys(state.dupChecked);
+    if (paths.length === 0) return;
+    var totalBytes = 0;
+    for (var i = 0; i < paths.length; i++) totalBytes += Number(state.dupChecked[paths[i]] || 0);
+
+    if (!confirm("Move " + paths.length + " checked duplicate item(s) (" + fmtBytes(totalBytes) + ") to the Windows Recycle Bin?")) return;
+
+    api("POST", "/api/fs/recycle", { paths: paths, jobId: state.dupJobId || "" }).then(function (res) {
+      state.dupChecked = {};
+      updateDupCheckedBar();
+      addLog("Recycled " + (res.recycledCount || 0) + " duplicate item(s).", res.failedCount ? "warn" : "ok");
+      fetchDuplicatePage();
+      loadSystemStatus();
+    }).catch(function (e) { addLog("ERR delete: " + e.message, "err"); });
+  }
+
+  function fetchDuplicatePage(overrideTotalBytes) {
     if (!state.dupJobId) return;
     var q = encodeURIComponent($("dup-filter-q").value || "");
     var sort = encodeURIComponent($("dup-filter-sort").value || "wasted");
@@ -628,28 +796,40 @@
         tb.innerHTML = "";
         var items = data.items || [];
         if (items.length === 0) {
-          tb.innerHTML = '<tr><td colspan="6" class="muted">No duplicate groups found.</td></tr>';
+          tb.innerHTML = '<tr><td colspan="7" class="muted">No duplicate groups found.</td></tr>';
         } else {
           var frag = document.createDocumentFragment();
           items.forEach(function (g) {
             (g.files || []).forEach(function (f, idx) {
               var tr = document.createElement("tr");
+              var itemSz = (f.sizeBytes && f.sizeBytes > 0) ? f.sizeBytes : g.sizeBytes;
+              var isChecked = state.dupChecked.hasOwnProperty(f.fullPath);
+              if (isChecked) state.dupChecked[f.fullPath] = itemSz;
+
               var grpCell = idx === 0 ? ('<span class="tag tag-info">' + esc(g.badge || "Group") + ' #' + g.groupId + '</span>') : '';
               var szCell = idx === 0 ? fmtBytes(g.sizeBytes) : (f.sizeBytes && f.sizeBytes !== g.sizeBytes ? fmtBytes(f.sizeBytes) : "");
               var cpCell = idx === 0 ? String(g.fileCount) : "";
               var det = f.details || (f.lastModified || "");
 
               tr.innerHTML =
+                '<td class="chk-col"><input type="checkbox" class="dup-row-chk"' + (isChecked ? ' checked' : '') + '></td>' +
                 '<td>' + grpCell + '</td>' +
                 '<td class="num">' + szCell + '</td>' +
                 '<td class="num">' + cpCell + '</td>' +
                 '<td class="mono" title="' + esc(f.fullPath) + '">' + esc(f.fullPath) + '</td>' +
                 '<td class="muted">' + esc(det) + '</td>' +
-                '<td><button class="btn btn-xs" data-open="' + esc(f.fullPath) + '">Open Folder</button> <button class="btn btn-xs" data-copy="' + esc(f.fullPath) + '">Copy</button></td>';
+                '<td><button class="btn btn-xs" data-open="' + esc(f.fullPath) + '">Open</button> <button class="btn btn-xs" data-copy="' + esc(f.fullPath) + '">Copy</button></td>';
+
+              var cb = tr.querySelector(".dup-row-chk");
+              cb.onchange = function () {
+                if (this.checked) state.dupChecked[f.fullPath] = itemSz;
+                else delete state.dupChecked[f.fullPath];
+                updateDupCheckedBar();
+              };
 
               tr.oncontextmenu = function (ev) {
                 ev.preventDefault();
-                showContextMenu(ev.clientX, ev.clientY, f.fullPath);
+                showContextMenu(ev.clientX, ev.clientY, f.fullPath, state.dupJobId || "");
               };
               frag.appendChild(tr);
             });
@@ -661,21 +841,12 @@
           var cBtns = tb.querySelectorAll("[data-copy]");
           for (var j = 0; j < cBtns.length; j++) cBtns[j].onclick = function () { copyText(this.getAttribute("data-copy")); };
         }
+        updateDupCheckedBar();
+        if (overrideTotalBytes !== undefined && Object.keys(state.dupChecked).length > 0) {
+          $("dup-checked-info").textContent = Object.keys(state.dupChecked).length + " checked (" + fmtBytes(overrideTotalBytes) + ")";
+        }
         renderPager($("dup-pagination"), data.page, data.totalPages, data.total, function (p) { state.dupPage = p; fetchDuplicatePage(); });
       });
-  }
-
-  function loadPastReports() {
-    api("GET", "/api/duplicates/reports").then(function (list) {
-      var sel = $("dup-past-reports");
-      sel.innerHTML = '<option value="">Reports (' + (list ? list.length : 0) + ')...</option>';
-      (list || []).forEach(function (r) {
-        var o = document.createElement("option");
-        o.value = r.htmlPath;
-        o.textContent = r.name;
-        sel.appendChild(o);
-      });
-    }).catch(function () {});
   }
 
   // ---------------- Drive Catalogs View (Spacedrive style) ----------------
@@ -848,7 +1019,7 @@
   function updateJobUI(job) {
     var running = job && job.status === "running";
     $("dock-progress").classList.toggle("hidden", !running);
-    $("btn-sync-cancel").classList.toggle("hidden", !(running && (job.type === "sync_preview" || job.type === "sync_run")));
+    $("btn-sync-cancel").classList.toggle("hidden", !(running && (job.type === "sync_preview" || job.type === "sync_run" || job.type === "fs_transfer")));
     $("btn-dup-cancel").classList.toggle("hidden", !(running && job.type === "duplicate_scan"));
     $("sb-led").className = "led " + (running ? "led-busy" : "led-ok");
 
@@ -891,7 +1062,7 @@
 
     if (evName === "job_completed") {
       if (job.type === "sync_preview") populatePreviewDockAndTags(job);
-      else if (job.type === "sync_run") { loadSystemStatus(); switchDockTab("completed"); }
+      else if (job.type === "sync_run" || job.type === "fs_transfer") { loadSystemStatus(); switchDockTab("completed"); }
       else if (job.type === "duplicate_scan") loadDuplicateResults(job);
       else if (job.type === "catalog_update") loadCatalogs();
     } else if (evName === "job_cancelled") {
@@ -909,11 +1080,12 @@
   }
 
   // ---------------- Context Menu, Splitters & Utilities ----------------
-  function showContextMenu(x, y, path) {
+  function showContextMenu(x, y, path, jobId) {
     state.ctxPath = path;
+    state.ctxJobId = jobId || "";
     var m = $("ctx-menu");
     m.style.left = Math.min(x, window.innerWidth - 165) + "px";
-    m.style.top = Math.min(y, window.innerHeight - 70) + "px";
+    m.style.top = Math.min(y, window.innerHeight - 95) + "px";
     m.classList.remove("hidden");
   }
 
@@ -1022,6 +1194,10 @@
     $("sync-mode-move").onclick = function () { state.syncMode = "move"; this.classList.add("active"); $("sync-mode-copy").classList.remove("active"); };
     $("btn-sync-preview").onclick = startSyncPreview;
     $("btn-sync-run").onclick = startSyncRun;
+    $("btn-swap-panes").onclick = swapPanes;
+    $("btn-xfer-copy").onclick = function () { transferChecked("copy"); };
+    $("btn-xfer-move").onclick = function () { transferChecked("move"); };
+    $("btn-xfer-del").onclick = deleteCheckedInPanes;
     $("btn-sync-cancel").onclick = function () { if (state.activeJobId) api("POST", "/api/jobs/" + state.activeJobId + "/cancel", {}); };
 
     $("btn-dup-add-folder").onclick = function () {
@@ -1034,10 +1210,11 @@
     $("btn-dup-cancel").onclick = function () { if (state.activeJobId) api("POST", "/api/jobs/" + state.activeJobId + "/cancel", {}); };
     $("dup-filter-q").oninput = function () { state.dupPage = 1; fetchDuplicatePage(); };
     $("dup-filter-sort").onchange = function () { state.dupPage = 1; fetchDuplicatePage(); };
-    $("dup-past-reports").onchange = function () {
-      if (this.value) api("POST", "/api/system/open-report", { path: this.value });
-      this.value = "";
-    };
+    $("btn-dup-keep-oldest").onclick = function () { autoSelectDuplicates("oldest"); };
+    $("btn-dup-keep-newest").onclick = function () { autoSelectDuplicates("newest"); };
+    $("btn-dup-keep-shortest").onclick = function () { autoSelectDuplicates("shortest"); };
+    $("btn-dup-clear-sel").onclick = function () { state.dupChecked = {}; fetchDuplicatePage(); };
+    $("btn-dup-delete").onclick = deleteCheckedDuplicates;
 
     $("btn-catalog-custom").onclick = function () { pickFolder("F:\\", "Catalog Folder", function (p) { startCatalog(p, true); }); };
     $("btn-catalog-refresh").onclick = loadCatalogs;
@@ -1055,6 +1232,22 @@
     document.addEventListener("click", hideContextMenu);
     $("ctx-open-explorer").onclick = function () { api("POST", "/api/system/open-folder", { path: state.ctxPath }); };
     $("ctx-copy-path").onclick = function () { copyText(state.ctxPath); };
+    $("ctx-recycle").onclick = function () {
+      var p = state.ctxPath;
+      if (!p) return;
+      if (!confirm("Move to Windows Recycle Bin?\n\n" + p)) return;
+      api("POST", "/api/fs/recycle", { paths: [p], jobId: state.ctxJobId || "" }).then(function (res) {
+        addLog("Recycled: " + p, res.failedCount ? "warn" : "ok");
+        if (state.ctxJobId && state.ctxJobId === state.dupJobId) {
+          delete state.dupChecked[p];
+          fetchDuplicatePage();
+        } else {
+          refreshPane("left");
+          refreshPane("right");
+        }
+        loadSystemStatus();
+      }).catch(function (e) { addLog("ERR recycle: " + e.message, "err"); });
+    };
 
     document.addEventListener("keydown", function (e) {
       if (e.key === "F5") {
@@ -1081,7 +1274,6 @@
     addLog("NasTools ready.", "ok");
     connectSse();
     loadSystemStatus();
-    loadPastReports();
     renderDockQueue();
     renderDockSkipped();
     renderDockCompleted();

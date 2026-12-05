@@ -123,6 +123,7 @@ namespace NasToolsGui
         public Dictionary<string, object> Summary;
         public DuplicateScanResult DuplicateResult;
         public CzkawkaScanResult CzkawkaResult;
+        public DuplicateFolderScanResult DuplicateFolderResult;
         public List<IncomingCheckItem> PreviewItems;
         public CancellationTokenSource Cts;
         public readonly object SyncRoot = new object();
@@ -653,6 +654,28 @@ namespace NasToolsGui
                     return;
                 }
 
+                if (path == "/api/fs/transfer" && req.HttpMethod == "POST")
+                {
+                    var body = ReadJsonBody(req);
+                    string action = GetDictString(body, "action", "copy");
+                    string[] items = GetDictStringArray(body, "items");
+                    string targetDir = GetDictString(body, "targetDir", "");
+                    string conflictPolicy = GetDictString(body, "conflictPolicy", "Rename");
+                    bool deletePermanently = GetDictBool(body, "deletePermanently", false);
+                    GuiJob job = StartTransferJob(action, items, targetDir, conflictPolicy, deletePermanently);
+                    WriteJson(resp, 200, SerializeJobSummary(job));
+                    return;
+                }
+
+                if (path == "/api/fs/recycle" && req.HttpMethod == "POST")
+                {
+                    var body = ReadJsonBody(req);
+                    string[] paths = GetDictStringArray(body, "paths");
+                    string jobId = GetDictString(body, "jobId", "");
+                    WriteJson(resp, 200, RecyclePathsAndPrune(paths, jobId));
+                    return;
+                }
+
                 if (path == "/api/catalog/list" && req.HttpMethod == "GET")
                 {
                     WriteJson(resp, 200, GetCatalogList());
@@ -683,9 +706,13 @@ namespace NasToolsGui
                     int imageHashSize = GetDictInt(body, "imageHashSize", 16);
                     string musicMethod = GetDictString(body, "musicMethod", "TAGS");
 
-                    GuiJob job = string.Equals(scanMode, "sha256", StringComparison.OrdinalIgnoreCase)
-                        ? StartDuplicateScanJob(paths, excludeDirs, includeEmpty, maxThreads)
-                        : StartCzkawkaScanJob(scanMode, paths, excludeDirs, maxThreads, imageMaxDiff, imageHashSize, musicMethod);
+                    GuiJob job;
+                    if (string.Equals(scanMode, "sha256", StringComparison.OrdinalIgnoreCase))
+                        job = StartDuplicateScanJob(paths, excludeDirs, includeEmpty, maxThreads);
+                    else if (string.Equals(scanMode, "duplicate_folders", StringComparison.OrdinalIgnoreCase))
+                        job = StartDuplicateFolderScanJob(paths, excludeDirs, maxThreads);
+                    else
+                        job = StartCzkawkaScanJob(scanMode, paths, excludeDirs, maxThreads, imageMaxDiff, imageHashSize, musicMethod);
                     WriteJson(resp, 200, SerializeJobSummary(job));
                     return;
                 }
@@ -758,6 +785,14 @@ namespace NasToolsGui
                         string status = req.QueryString["status"] ?? "";
                         string sort = req.QueryString["sort"] ?? "";
                         WriteJson(resp, 200, QueryJobResults(job, page, pageSize, q, status, sort));
+                        return;
+                    }
+                    if (parts.Length == 2 && parts[1] == "auto-select" && req.HttpMethod == "GET")
+                    {
+                        GuiJob job = GetJob(parts[0]);
+                        if (job == null) { WriteJsonError(resp, 404, "Job not found."); return; }
+                        string strategy = req.QueryString["strategy"] ?? "oldest";
+                        WriteJson(resp, 200, ComputeAutoSelectExtras(job, strategy));
                         return;
                     }
                     if (parts.Length == 2 && parts[1] == "cancel" && req.HttpMethod == "POST")
@@ -1939,6 +1974,554 @@ namespace NasToolsGui
             return job;
         }
 
+        private GuiJob StartDuplicateFolderScanJob(string[] paths, string[] excludeDirs, int maxThreads)
+        {
+            if (paths == null || paths.Length == 0)
+                throw new ArgumentException("Select at least one drive or folder to scan.");
+
+            var resolved = new List<string>();
+            for (int i = 0; i < paths.Length; i++)
+            {
+                if (!string.IsNullOrWhiteSpace(paths[i]) && Directory.Exists(paths[i]))
+                    resolved.Add(Path.GetFullPath(paths[i]));
+            }
+            if (resolved.Count == 0)
+                throw new ArgumentException("None of the selected paths exist.");
+
+            GuiJob job = CreateJob("duplicate_scan", "Duplicate Folders: " + string.Join(", ", resolved));
+            string[] mergedExcludes = MergeDefaultExcludes(excludeDirs);
+
+            ThreadPool.QueueUserWorkItem(delegate(object state)
+            {
+                try
+                {
+                    var sw = Stopwatch.StartNew();
+                    DuplicateFolderScanResult res = FastEngine.FindDuplicateFolders(
+                        resolved.ToArray(),
+                        mergedExcludes,
+                        Math.Max(1, maxThreads),
+                        job.Cts.Token,
+                        delegate(ProgressInfo p) { UpdateJobProgress(job, p, 0); });
+                    sw.Stop();
+
+                    lock (job.SyncRoot)
+                    {
+                        job.DuplicateFolderResult = res;
+                        job.Status = "completed";
+                        job.CompletedUtc = DateTime.UtcNow;
+                        job.Summary["scanMode"] = "duplicate_folders";
+                        job.Summary["totalFilesScanned"] = res.TotalFilesScanned;
+                        job.Summary["groupCount"] = res.Groups.Count;
+                        job.Summary["totalDuplicateFiles"] = res.TotalExtraFolders;
+                        job.Summary["totalWastedBytes"] = res.TotalWastedBytes;
+                        job.Summary["durationSec"] = Math.Round(sw.Elapsed.TotalSeconds, 2);
+                    }
+                    BroadcastEvent("job_completed", SerializeJobSummary(job));
+                }
+                catch (OperationCanceledException)
+                {
+                    lock (job.SyncRoot)
+                    {
+                        job.Status = "cancelled";
+                        job.CompletedUtc = DateTime.UtcNow;
+                        job.Progress.Stage = "Cancelled";
+                        job.Progress.Message = "Folder scan cancelled.";
+                    }
+                    BroadcastEvent("job_cancelled", SerializeJobSummary(job));
+                }
+                catch (Exception ex)
+                {
+                    lock (job.SyncRoot)
+                    {
+                        job.Status = "failed";
+                        job.CompletedUtc = DateTime.UtcNow;
+                        job.ErrorMessage = ex.Message;
+                    }
+                    BroadcastEvent("job_failed", SerializeJobSummary(job));
+                }
+            });
+
+            return job;
+        }
+
+        private GuiJob StartTransferJob(string action, string[] items, string targetDir, string conflictPolicy, bool deletePermanently)
+        {
+            if (items == null || items.Length == 0)
+                throw new ArgumentException("Select at least one file or folder.");
+            if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir))
+                throw new ArgumentException("Target folder does not exist.");
+
+            bool moveMode = string.Equals(action, "move", StringComparison.OrdinalIgnoreCase);
+            string fullTargetDir = Path.GetFullPath(targetDir);
+            string targetRoot = Path.GetPathRoot(fullTargetDir);
+            DriveMeta targetMeta = BuildDriveMeta(targetRoot);
+            bool targetHasCatalog = File.Exists(targetMeta.DriveIndexPath) || File.Exists(targetMeta.LocalIndexPath);
+
+            GuiJob job = CreateJob("fs_transfer", (moveMode ? "Move " : "Copy ") + items.Length + " item(s) -> " + fullTargetDir);
+
+            ThreadPool.QueueUserWorkItem(delegate(object state)
+            {
+                var sw = Stopwatch.StartNew();
+                var copiedEntries = new List<IndexEntry>();
+                var movedFilesToRecycle = new List<Tuple<string, string, string>>();
+                var movedDirsToRemove = new List<string>();
+                long copiedCount = 0;
+                long copiedBytes = 0;
+                long skipped = 0;
+                long errors = 0;
+
+                try
+                {
+                    var workItems = new List<Tuple<string, string>>();
+                    long totalBytes = 0;
+
+                    for (int i = 0; i < items.Length; i++)
+                    {
+                        job.Cts.Token.ThrowIfCancellationRequested();
+                        string itemPath = items[i];
+                        if (string.IsNullOrWhiteSpace(itemPath)) continue;
+                        string fullSrc = Path.GetFullPath(itemPath);
+
+                        if (File.Exists(fullSrc))
+                        {
+                            string destFile = Path.Combine(fullTargetDir, Path.GetFileName(fullSrc));
+                            workItems.Add(Tuple.Create(fullSrc, destFile));
+                            totalBytes += new FileInfo(fullSrc).Length;
+                        }
+                        else if (Directory.Exists(fullSrc))
+                        {
+                            if (fullTargetDir.Equals(fullSrc, StringComparison.OrdinalIgnoreCase) ||
+                                fullTargetDir.StartsWith(fullSrc.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+                            {
+                                throw new InvalidOperationException("Cannot copy or move a folder into itself: " + fullSrc);
+                            }
+
+                            string folderName = Path.GetFileName(fullSrc.TrimEnd('\\'));
+                            string destFolderBase = Path.Combine(fullTargetDir, folderName);
+                            if (!Directory.Exists(destFolderBase)) Directory.CreateDirectory(destFolderBase);
+
+                            long accErr;
+                            List<string> errMsgs;
+                            var subFiles = FastEngine.WalkFiles(new[] { fullSrc }, null, null, out accErr, out errMsgs, job.Cts.Token, null);
+                            for (int f = 0; f < subFiles.Count; f++)
+                            {
+                                string destFile = Path.Combine(destFolderBase, subFiles[f].RelativePath);
+                                workItems.Add(Tuple.Create(subFiles[f].FullPath, destFile));
+                                totalBytes += subFiles[f].Size;
+                            }
+                            if (moveMode) movedDirsToRemove.Add(fullSrc);
+                        }
+                    }
+
+                    string targetRootTrim = targetRoot.TrimEnd('\\');
+                    for (int i = 0; i < workItems.Count; i++)
+                    {
+                        job.Cts.Token.ThrowIfCancellationRequested();
+                        string srcFile = workItems[i].Item1;
+                        string destFile = workItems[i].Item2;
+
+                        if (string.Equals(srcFile, destFile, StringComparison.OrdinalIgnoreCase))
+                        {
+                            skipped++;
+                            continue;
+                        }
+                        if (FastEngine.IsFileLockedOrInUse(srcFile))
+                        {
+                            skipped++;
+                            continue;
+                        }
+
+                        bool overwrite = false;
+                        if (File.Exists(destFile))
+                        {
+                            if (string.Equals(conflictPolicy, "Skip", StringComparison.OrdinalIgnoreCase))
+                            {
+                                skipped++;
+                                continue;
+                            }
+                            if (string.Equals(conflictPolicy, "Overwrite", StringComparison.OrdinalIgnoreCase))
+                            {
+                                overwrite = true;
+                            }
+                            else
+                            {
+                                string dir = Path.GetDirectoryName(destFile);
+                                string name = Path.GetFileNameWithoutExtension(destFile);
+                                string ext = Path.GetExtension(destFile);
+                                int n = 2;
+                                do
+                                {
+                                    destFile = Path.Combine(dir, string.Format("{0} ({1}){2}", name, n, ext));
+                                    n++;
+                                } while (File.Exists(destFile));
+                            }
+                        }
+
+                        try
+                        {
+                            string relInTarget = destFile.Length > targetRootTrim.Length
+                                ? destFile.Substring(targetRootTrim.Length).TrimStart('\\')
+                                : Path.GetFileName(destFile);
+                            long baseBytes = copiedBytes;
+                            IndexEntry entry = FastEngine.CopyAndHashFileSafe(
+                                srcFile,
+                                destFile,
+                                relInTarget,
+                                overwrite,
+                                job.Cts.Token,
+                                delegate(long fc, long ft)
+                                {
+                                    long cur = baseBytes + fc;
+                                    double pct = totalBytes > 0 ? (95.0 * cur / totalBytes) : 95.0;
+                                    double mbps = sw.Elapsed.TotalSeconds > 0.2 ? (cur / (1024.0 * 1024.0)) / sw.Elapsed.TotalSeconds : 0;
+                                    UpdateJobProgress(job, new ProgressInfo
+                                    {
+                                        Stage = moveMode ? "Moving" : "Copying",
+                                        Percent = Math.Min(95.0, pct),
+                                        ProcessedItems = i + 1,
+                                        TotalItems = workItems.Count,
+                                        ProcessedBytes = cur,
+                                        TotalBytes = totalBytes,
+                                        CurrentPath = srcFile,
+                                        Message = string.Format("{0} {1:N0}/{2:N0}: {3}", moveMode ? "Moving" : "Copying", i + 1, workItems.Count, Path.GetFileName(srcFile))
+                                    }, mbps);
+                                });
+                            copiedEntries.Add(entry);
+                            copiedBytes += entry.Size;
+                            copiedCount++;
+                            if (moveMode) movedFilesToRecycle.Add(Tuple.Create(srcFile, destFile, entry.Sha256));
+                        }
+                        catch (OperationCanceledException) { throw; }
+                        catch { errors++; }
+                    }
+
+                    if (targetHasCatalog && copiedEntries.Count > 0)
+                    {
+                        string activeTargetIdx = File.Exists(targetMeta.DriveIndexPath) ? targetMeta.DriveIndexPath : targetMeta.LocalIndexPath;
+                        FastEngine.UpsertMasterIndexEntries(activeTargetIdx, copiedEntries);
+                        if (File.Exists(targetMeta.DriveIndexPath)) File.Copy(targetMeta.DriveIndexPath, targetMeta.LocalIndexPath, true);
+                    }
+
+                    if (moveMode)
+                    {
+                        for (int i = 0; i < movedFilesToRecycle.Count; i++)
+                        {
+                            job.Cts.Token.ThrowIfCancellationRequested();
+                            var rec = movedFilesToRecycle[i];
+                            try
+                            {
+                                string destHash = FastEngine.ComputeSha256(rec.Item2, job.Cts.Token);
+                                if (string.Equals(destHash, rec.Item3, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    if (deletePermanently) File.Delete(rec.Item1);
+                                    else FileSystem.DeleteFile(rec.Item1, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+                                }
+                            }
+                            catch (OperationCanceledException) { throw; }
+                            catch { }
+                        }
+                        for (int d = 0; d < movedDirsToRemove.Count; d++)
+                        {
+                            try
+                            {
+                                if (Directory.Exists(movedDirsToRemove[d]) &&
+                                    Directory.GetFileSystemEntries(movedDirsToRemove[d]).Length == 0)
+                                {
+                                    Directory.Delete(movedDirsToRemove[d], false);
+                                }
+                            }
+                            catch { }
+                        }
+                        PruneCatalogEntriesForFullPaths(movedFilesToRecycle.Select(x => x.Item1));
+                    }
+
+                    sw.Stop();
+                    lock (job.SyncRoot)
+                    {
+                        job.Status = "completed";
+                        job.CompletedUtc = DateTime.UtcNow;
+                        job.Summary["copiedCount"] = copiedCount;
+                        job.Summary["copiedBytes"] = copiedBytes;
+                        job.Summary["skipped"] = skipped;
+                        job.Summary["errors"] = errors;
+                        job.Summary["durationSec"] = Math.Round(sw.Elapsed.TotalSeconds, 2);
+                        job.Progress = new ProgressInfo
+                        {
+                            Stage = "Completed",
+                            Percent = 100,
+                            Message = string.Format("{0} {1:N0} file(s) ({2} errors)", moveMode ? "Moved" : "Copied", copiedCount, errors)
+                        };
+                    }
+                    BroadcastEvent("job_completed", SerializeJobSummary(job));
+                }
+                catch (OperationCanceledException)
+                {
+                    if (targetHasCatalog && copiedEntries.Count > 0)
+                    {
+                        try
+                        {
+                            string activeTargetIdx = File.Exists(targetMeta.DriveIndexPath) ? targetMeta.DriveIndexPath : targetMeta.LocalIndexPath;
+                            FastEngine.UpsertMasterIndexEntries(activeTargetIdx, copiedEntries);
+                        }
+                        catch { }
+                    }
+                    lock (job.SyncRoot)
+                    {
+                        job.Status = "cancelled";
+                        job.CompletedUtc = DateTime.UtcNow;
+                        job.Progress.Stage = "Cancelled";
+                        job.Progress.Message = "Transfer cancelled.";
+                    }
+                    BroadcastEvent("job_cancelled", SerializeJobSummary(job));
+                }
+                catch (Exception ex)
+                {
+                    lock (job.SyncRoot)
+                    {
+                        job.Status = "failed";
+                        job.CompletedUtc = DateTime.UtcNow;
+                        job.ErrorMessage = ex.Message;
+                    }
+                    BroadcastEvent("job_failed", SerializeJobSummary(job));
+                }
+            });
+
+            return job;
+        }
+
+        private Dictionary<string, object> RecyclePathsAndPrune(string[] paths, string jobId)
+        {
+            if (paths == null || paths.Length == 0)
+                throw new ArgumentException("No paths provided.");
+
+            int recycledCount = 0;
+            int failedCount = 0;
+            var recycledList = new List<string>();
+            var errors = new List<string>();
+
+            for (int i = 0; i < paths.Length; i++)
+            {
+                string raw = paths[i];
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                try
+                {
+                    string full = Path.GetFullPath(raw.Trim());
+                    if (File.Exists(full))
+                    {
+                        FileSystem.DeleteFile(full, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+                        recycledCount++;
+                        recycledList.Add(full);
+                    }
+                    else if (Directory.Exists(full))
+                    {
+                        FileSystem.DeleteDirectory(full, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+                        recycledCount++;
+                        recycledList.Add(full);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    failedCount++;
+                    if (errors.Count < 20) errors.Add(raw + ": " + ex.Message);
+                }
+            }
+
+            if (recycledList.Count > 0)
+            {
+                PruneCatalogEntriesForFullPaths(recycledList);
+            }
+
+            if (!string.IsNullOrWhiteSpace(jobId) && recycledList.Count > 0)
+            {
+                GuiJob job = GetJob(jobId);
+                if (job != null)
+                {
+                    PruneJobDuplicateResults(job, new HashSet<string>(recycledList, StringComparer.OrdinalIgnoreCase));
+                }
+            }
+
+            var res = new Dictionary<string, object>();
+            res["recycledCount"] = recycledCount;
+            res["failedCount"] = failedCount;
+            res["errors"] = errors;
+            return res;
+        }
+
+        private void PruneCatalogEntriesForFullPaths(IEnumerable<string> fullPaths)
+        {
+            var byRoot = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var fp in fullPaths)
+            {
+                if (string.IsNullOrWhiteSpace(fp)) continue;
+                try
+                {
+                    string full = Path.GetFullPath(fp);
+                    string root = Path.GetPathRoot(full);
+                    string rel = full.Substring(root.TrimEnd('\\').Length).TrimStart('\\');
+                    List<string> list;
+                    if (!byRoot.TryGetValue(root, out list))
+                    {
+                        list = new List<string>();
+                        byRoot[root] = list;
+                    }
+                    list.Add(rel);
+                }
+                catch { }
+            }
+
+            foreach (var kv in byRoot)
+            {
+                try
+                {
+                    DriveMeta meta = BuildDriveMeta(kv.Key);
+                    if (File.Exists(meta.DriveIndexPath)) FastEngine.RemoveMasterIndexPaths(meta.DriveIndexPath, kv.Value);
+                    if (File.Exists(meta.LocalIndexPath)) FastEngine.RemoveMasterIndexPaths(meta.LocalIndexPath, kv.Value);
+                }
+                catch { }
+            }
+        }
+
+        private static void PruneJobDuplicateResults(GuiJob job, HashSet<string> removedPaths)
+        {
+            lock (job.SyncRoot)
+            {
+                if (job.DuplicateResult != null)
+                {
+                    var kept = new List<DuplicateGroup>();
+                    for (int g = 0; g < job.DuplicateResult.Groups.Count; g++)
+                    {
+                        var grp = job.DuplicateResult.Groups[g];
+                        grp.Files = grp.Files.Where(f => !removedPaths.Contains(f.FullPath)).ToList();
+                        if (grp.Files.Count >= 2)
+                        {
+                            grp.FileCount = grp.Files.Count;
+                            grp.WastedBytes = grp.SizeBytes * (grp.FileCount - 1);
+                            kept.Add(grp);
+                        }
+                    }
+                    job.DuplicateResult.Groups = kept;
+                }
+                if (job.CzkawkaResult != null)
+                {
+                    bool singleItemMode = (job.CzkawkaResult.Mode == "broken_files" || job.CzkawkaResult.Mode == "empty_folders");
+                    int minKeep = singleItemMode ? 1 : 2;
+                    var kept = new List<CzkawkaGroup>();
+                    for (int g = 0; g < job.CzkawkaResult.Groups.Count; g++)
+                    {
+                        var grp = job.CzkawkaResult.Groups[g];
+                        grp.Files = grp.Files.Where(f => !removedPaths.Contains(f.FullPath)).ToList();
+                        if (grp.Files.Count >= minKeep)
+                        {
+                            grp.FileCount = grp.Files.Count;
+                            kept.Add(grp);
+                        }
+                    }
+                    job.CzkawkaResult.Groups = kept;
+                }
+                if (job.DuplicateFolderResult != null)
+                {
+                    var kept = new List<DuplicateFolderGroup>();
+                    for (int g = 0; g < job.DuplicateFolderResult.Groups.Count; g++)
+                    {
+                        var grp = job.DuplicateFolderResult.Groups[g];
+                        grp.Folders = grp.Folders.Where(f => !removedPaths.Contains(f.FolderPath)).ToList();
+                        if (grp.Folders.Count >= 2)
+                        {
+                            grp.CopyCount = grp.Folders.Count;
+                            grp.WastedBytes = grp.SizeBytes * (grp.CopyCount - 1);
+                            kept.Add(grp);
+                        }
+                    }
+                    job.DuplicateFolderResult.Groups = kept;
+                }
+            }
+        }
+
+        private static Dictionary<string, object> ComputeAutoSelectExtras(GuiJob job, string strategy)
+        {
+            var selected = new List<string>();
+            long totalBytes = 0;
+
+            lock (job.SyncRoot)
+            {
+                if (job.DuplicateResult != null)
+                {
+                    for (int g = 0; g < job.DuplicateResult.Groups.Count; g++)
+                    {
+                        var grp = job.DuplicateResult.Groups[g];
+                        if (grp.Files.Count < 2) continue;
+                        var ordered = OrderFilesToKeepOne(grp.Files.Select(f => Tuple.Create(f.FullPath, f.LastWriteUtcTicks, f.Size)).ToList(), strategy);
+                        for (int i = 1; i < ordered.Count; i++)
+                        {
+                            selected.Add(ordered[i].Item1);
+                            totalBytes += ordered[i].Item3;
+                        }
+                    }
+                }
+                else if (job.CzkawkaResult != null)
+                {
+                    bool singleItem = (job.CzkawkaResult.Mode == "broken_files" || job.CzkawkaResult.Mode == "empty_folders");
+                    for (int g = 0; g < job.CzkawkaResult.Groups.Count; g++)
+                    {
+                        var grp = job.CzkawkaResult.Groups[g];
+                        if (singleItem)
+                        {
+                            for (int i = 0; i < grp.Files.Count; i++)
+                            {
+                                selected.Add(grp.Files[i].FullPath);
+                                totalBytes += grp.Files[i].SizeBytes;
+                            }
+                            continue;
+                        }
+                        if (grp.Files.Count < 2) continue;
+                        var items = grp.Files.Select(f => Tuple.Create(f.FullPath, ParseDateTicks(f.LastModified), f.SizeBytes)).ToList();
+                        var ordered = OrderFilesToKeepOne(items, strategy);
+                        for (int i = 1; i < ordered.Count; i++)
+                        {
+                            selected.Add(ordered[i].Item1);
+                            totalBytes += ordered[i].Item3;
+                        }
+                    }
+                }
+                else if (job.DuplicateFolderResult != null)
+                {
+                    for (int g = 0; g < job.DuplicateFolderResult.Groups.Count; g++)
+                    {
+                        var grp = job.DuplicateFolderResult.Groups[g];
+                        if (grp.Folders.Count < 2) continue;
+                        var items = grp.Folders.Select(f => Tuple.Create(f.FolderPath, ParseDateTicks(f.LastModified), f.TotalBytes)).ToList();
+                        var ordered = OrderFilesToKeepOne(items, strategy);
+                        for (int i = 1; i < ordered.Count; i++)
+                        {
+                            selected.Add(ordered[i].Item1);
+                            totalBytes += ordered[i].Item3;
+                        }
+                    }
+                }
+            }
+
+            var d = new Dictionary<string, object>();
+            d["paths"] = selected;
+            d["count"] = selected.Count;
+            d["totalBytes"] = totalBytes;
+            return d;
+        }
+
+        private static List<Tuple<string, long, long>> OrderFilesToKeepOne(List<Tuple<string, long, long>> items, string strategy)
+        {
+            if (string.Equals(strategy, "newest", StringComparison.OrdinalIgnoreCase))
+                return items.OrderByDescending(x => x.Item2).ThenBy(x => x.Item1.Length).ToList();
+            if (string.Equals(strategy, "shortest", StringComparison.OrdinalIgnoreCase))
+                return items.OrderBy(x => x.Item1.Length).ThenBy(x => x.Item1, StringComparer.OrdinalIgnoreCase).ToList();
+            return items.OrderBy(x => x.Item2).ThenBy(x => x.Item1.Length).ToList();
+        }
+
+        private static long ParseDateTicks(string dtStr)
+        {
+            DateTime dt;
+            return DateTime.TryParse(dtStr, out dt) ? dt.Ticks : 0L;
+        }
+
         private GuiJob StartSyncPreviewJob(string sourcePath, string targetPath, string catalogId, string[] excludeDirs)
         {
             if (string.IsNullOrWhiteSpace(sourcePath) || !Directory.Exists(sourcePath))
@@ -2483,6 +3066,63 @@ namespace NasToolsGui
                         fd["lastModified"] = f.LastModified;
                         fd["details"] = f.Details;
                         fd["sizeBytes"] = f.SizeBytes;
+                        flist.Add(fd);
+                    }
+                    gd["files"] = flist;
+                    return gd;
+                }).ToList();
+
+                res["total"] = total;
+                res["page"] = page;
+                res["pageSize"] = pageSize;
+                res["totalPages"] = Math.Max(1, (int)Math.Ceiling((double)total / pageSize));
+                res["items"] = pageItems;
+                return res;
+            }
+
+            if (job.Type == "duplicate_scan" && job.DuplicateFolderResult != null)
+            {
+                IEnumerable<DuplicateFolderGroup> query = job.DuplicateFolderResult.Groups;
+                if (!string.IsNullOrEmpty(needle))
+                {
+                    query = query.Where(delegate(DuplicateFolderGroup g)
+                    {
+                        for (int i = 0; i < g.Folders.Count; i++)
+                        {
+                            if (g.Folders[i].FolderPath.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                        }
+                        return false;
+                    });
+                }
+
+                if (string.Equals(sort, "copies", StringComparison.OrdinalIgnoreCase))
+                    query = query.OrderByDescending(g => g.CopyCount).ThenByDescending(g => g.WastedBytes);
+                else if (string.Equals(sort, "size", StringComparison.OrdinalIgnoreCase))
+                    query = query.OrderByDescending(g => g.SizeBytes);
+                else
+                    query = query.OrderByDescending(g => g.WastedBytes);
+
+                var filtered = query.ToList();
+                int total = filtered.Count;
+                var pageItems = filtered.Skip((page - 1) * pageSize).Take(pageSize).Select(delegate(DuplicateFolderGroup g)
+                {
+                    var gd = new Dictionary<string, object>();
+                    gd["groupId"] = g.GroupId;
+                    gd["sizeBytes"] = g.SizeBytes;
+                    gd["sha256"] = g.FolderSignature;
+                    gd["badge"] = "Dup Folder";
+                    gd["isDir"] = true;
+                    gd["fileCount"] = g.CopyCount;
+                    gd["wastedBytes"] = g.WastedBytes;
+                    var flist = new List<Dictionary<string, object>>(g.Folders.Count);
+                    for (int i = 0; i < g.Folders.Count; i++)
+                    {
+                        var f = g.Folders[i];
+                        var fd = new Dictionary<string, object>();
+                        fd["fullPath"] = f.FolderPath;
+                        fd["lastModified"] = f.LastModified;
+                        fd["details"] = string.Format("{0:N0} files inside", f.FileCount);
+                        fd["sizeBytes"] = f.TotalBytes;
                         flist.Add(fd);
                     }
                     gd["files"] = flist;
