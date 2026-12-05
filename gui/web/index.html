@@ -3,496 +3,427 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>NasTools — Smart Drive &amp; Wi-Fi Sharing</title>
+  <title>NasTools</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <div class="app-shell">
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-logo" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <rect x="3" y="4" width="18" height="6" rx="2"/>
-            <rect x="3" y="14" width="18" height="6" rx="2"/>
-            <circle cx="7" cy="7" r="1" fill="currentColor"/>
-            <circle cx="7" cy="17" r="1" fill="currentColor"/>
-          </svg>
-        </div>
-        <div>
-          <div class="brand-name">NasTools</div>
-          <div class="brand-sub">Drive &amp; Wi-Fi Manager</div>
-        </div>
-      </div>
-
-      <nav class="nav-list" aria-label="Main Navigation">
-        <button class="nav-item active" data-view="home">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
-          <span>Home</span>
+  <div class="desktop-shell">
+    <!-- ZONE 1: Top Command Toolbar (38px) -->
+    <header class="toolbar-top">
+      <div class="toolbar-left">
+        <span class="app-mark" title="NasTools">NasTools</span>
+        <div class="sep-v"></div>
+        <button class="tb-tab active" data-view="sync">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="2.5" width="5.5" height="11"/><rect x="9" y="2.5" width="5.5" height="11"/></svg>
+          <span>Dual-Pane Sync</span>
         </button>
-        <button class="nav-item" data-view="sync">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/><polyline points="7 11 12 16 17 11"/><line x1="12" y1="4" x2="12" y2="16"/></svg>
-          <span>Smart Sync</span>
+        <button class="tb-tab" data-view="duplicates">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="5" width="9" height="9"/><path d="M3 11H2V2h9v1"/></svg>
+          <span>Duplicates</span>
         </button>
-        <button class="nav-item" data-view="duplicates">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-          <span>Find Duplicates</span>
+        <button class="tb-tab" data-view="catalog">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="8" cy="3.5" rx="6" ry="2"/><path d="M2 3.5v9c0 1.1 2.7 2 6 2s6-.9 6-2v-9"/></svg>
+          <span>Drive Catalogs</span>
         </button>
-        <button class="nav-item" data-view="catalog">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
-          <span>Drive Catalog</span>
-        </button>
-        <button class="nav-item" data-view="sharing">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
-          <span>Phone &amp; Mac Sharing</span>
-        </button>
-      </nav>
-
-      <div class="sidebar-footer">
-        <div id="conn-pill" class="conn-pill"><span class="dot"></span><span>Connected</span></div>
-        <button id="theme-toggle" class="btn btn-ghost btn-sm" title="Switch Light / Dark theme">
-          <span id="theme-label">Dark Mode</span>
+        <button class="tb-tab" data-view="sharing">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 6a8.5 8.5 0 0 1 12 0"/><path d="M4.5 9a5 5 0 0 1 7 0"/><circle cx="8" cy="12.5" r="1" fill="currentColor"/></svg>
+          <span>NAS Share</span>
         </button>
       </div>
-    </aside>
+      <div class="toolbar-right">
+        <button id="btn-global-refresh" class="tb-btn" title="Refresh (F5)">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7"/><polyline points="13.5 2 13.5 5 10.5 5"/></svg>
+          <span>Refresh</span>
+        </button>
+        <button id="btn-open-settings" class="tb-btn">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4"/></svg>
+          <span>Settings</span>
+        </button>
+        <button id="theme-toggle" class="tb-btn">
+          <span id="theme-label">Dark</span>
+        </button>
+      </div>
+    </header>
 
-    <main class="main-area">
-      <div class="canvas">
-        <!-- Global Active Job Banner -->
-        <div id="active-job-banner" class="job-banner hidden">
-          <div class="job-banner-top">
-            <div>
-              <span class="badge badge-info" id="banner-stage">Running</span>
-              <strong id="banner-title" class="ml-8">Working...</strong>
+    <!-- ZONE 2: Main Workspace -->
+    <main class="workspace">
+      <!-- VIEW 1: DUAL-PANE SYNC -->
+      <section id="view-sync" class="view active">
+        <div class="subbar">
+          <div class="row-gap">
+            <button id="btn-sync-preview" class="btn btn-primary">Preview (Compare)</button>
+            <button id="btn-sync-run" class="btn btn-emerald">Sync New</button>
+            <div class="seg" role="group">
+              <button id="sync-mode-copy" class="seg-btn active">Copy</button>
+              <button id="sync-mode-move" class="seg-btn">Move</button>
             </div>
-            <div class="row-gap">
-              <span id="banner-speed" class="muted tabular"></span>
-              <button id="banner-cancel-btn" class="btn btn-danger btn-sm">Cancel</button>
-            </div>
+            <button id="btn-sync-cancel" class="btn btn-danger hidden">Cancel</button>
           </div>
-          <div class="progress-track">
-            <div id="banner-bar" class="progress-fill" style="width:0%"></div>
-          </div>
-          <div class="job-banner-sub">
-            <span id="banner-msg" class="muted">Starting...</span>
-            <span id="banner-pct" class="tabular muted">0%</span>
-          </div>
+          <div id="sync-summary-badges" class="row-gap tabular"></div>
         </div>
 
-        <!-- VIEW 1: HOME -->
-        <section id="view-home" class="view active">
-          <header class="view-header">
-            <div>
-              <h1>Welcome to NasTools</h1>
-              <p class="subtitle">Share folders over Wi-Fi, find duplicate files safely, and sync to your external SSD without re-scanning it.</p>
+        <div class="dual-panes" id="dual-panes">
+          <!-- LEFT PANE (SOURCE) -->
+          <div class="pane" id="pane-left" style="flex:1 1 50%">
+            <div class="pane-head">
+              <span class="pane-title">Source</span>
+              <div id="left-drive-bar" class="drive-bar"></div>
             </div>
-            <button id="btn-refresh-home" class="btn btn-secondary">Refresh Status</button>
-          </header>
-
-          <div class="card status-strip" id="home-sharing-strip">
-            <div class="strip-col">
-              <div class="strip-label">Wi-Fi File Sharing</div>
-              <div id="home-smb-status" class="strip-value">Checking...</div>
+            <div class="path-bar">
+              <button id="left-up" class="btn btn-xs" title="Parent Folder">&#8593;</button>
+              <input type="text" id="left-path" class="path-input mono" value="D:\NAS_Staging">
+              <button id="left-browse" class="btn btn-xs">...</button>
             </div>
-            <div class="strip-col">
-              <div class="strip-label">This PC Address (LAN)</div>
-              <div id="home-lan-ip" class="strip-value row-gap">—</div>
-            </div>
-            <div class="strip-col">
-              <div class="strip-label">Active Shared Folders</div>
-              <div id="home-shares-list" class="strip-value">—</div>
-            </div>
-          </div>
-
-          <h2 class="section-title">Quick Actions</h2>
-          <div class="quick-grid">
-            <button class="quick-card" data-nav="sync">
-              <div class="quick-icon sky">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/><polyline points="7 11 12 16 17 11"/><line x1="12" y1="4" x2="12" y2="16"/></svg>
-              </div>
-              <div class="quick-title">Sync Inbox to SSD</div>
-              <div class="quick-desc">Preview new files, skip duplicates automatically, and update your Drive Catalog.</div>
-            </button>
-            <button class="quick-card" data-nav="duplicates">
-              <div class="quick-icon amber">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-              </div>
-              <div class="quick-title">Check Drive for Duplicates</div>
-              <div class="quick-desc">Read-only scan finds exact duplicate files so you can review and reclaim space safely.</div>
-            </button>
-            <button class="quick-card" data-nav="sharing">
-              <div class="quick-icon emerald">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
-              </div>
-              <div class="quick-title">Connect Phone / Mac</div>
-              <div class="quick-desc">Turn your PC Inbox or External SSD into a shared Wi-Fi drive for iPad, Mac &amp; Android.</div>
-            </button>
-          </div>
-
-          <h2 class="section-title">Detected Drives</h2>
-          <div id="home-drives-grid" class="drives-grid"></div>
-
-          <h2 class="section-title">Recent Activity</h2>
-          <div id="home-recent-jobs" class="card">
-            <div class="muted">No tasks run in this session yet.</div>
-          </div>
-        </section>
-
-        <!-- VIEW 2: SMART SYNC -->
-        <section id="view-sync" class="view">
-          <header class="view-header">
-            <div>
-              <h1>Smart Sync</h1>
-              <p class="subtitle">Check incoming files against your SSD's Drive Catalog in seconds—no full SSD scan needed.</p>
-            </div>
-          </header>
-
-          <div class="card">
-            <div class="two-col">
-              <div>
-                <label class="field-label">1. Source Folder (PC Inbox)</label>
-                <div class="chip-row" id="sync-src-chips"></div>
-                <div class="input-row">
-                  <input type="text" id="sync-src-input" class="input mono" value="D:\NAS_Staging" placeholder="D:\NAS_Staging">
-                  <button id="sync-src-browse" class="btn btn-secondary">Browse…</button>
-                </div>
-                <div id="sync-src-info" class="field-hint"></div>
-              </div>
-
-              <div>
-                <label class="field-label">2. Destination (External SSD)</label>
-                <div class="chip-row" id="sync-dst-chips"></div>
-                <div class="input-row">
-                  <input type="text" id="sync-dst-input" class="input mono" placeholder="e.g. F:\">
-                  <button id="sync-dst-browse" class="btn btn-secondary">Browse…</button>
-                </div>
-                <div id="sync-dst-info" class="field-hint"></div>
-              </div>
-            </div>
-
-            <div class="divider"></div>
-
-            <div class="row-between wrap-gap">
-              <div class="segmented" role="group" aria-label="Copy or Move mode">
-                <button id="sync-mode-copy" class="seg-btn active">Copy (Keep originals in Inbox)</button>
-                <button id="sync-mode-move" class="seg-btn">Move (Remove after verification)</button>
-              </div>
-              <div class="row-gap">
-                <button id="sync-adv-toggle" class="btn btn-ghost btn-sm">Advanced Options ▾</button>
-              </div>
-            </div>
-
-            <div id="sync-adv-drawer" class="adv-drawer hidden">
-              <div class="three-col">
-                <div>
-                  <label class="field-label">Destination Subfolder (optional)</label>
-                  <input type="text" id="sync-subdir" class="input" placeholder="e.g. NAS_Imports">
-                </div>
-                <div>
-                  <label class="field-label">If a different file has the same name</label>
-                  <select id="sync-conflict" class="input">
-                    <option value="Rename" selected>Auto-rename as (2) — Safest</option>
-                    <option value="Skip">Skip conflicting file</option>
-                    <option value="Overwrite">Overwrite existing file</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="field-label">When Move removes originals</label>
-                  <select id="sync-move-removal" class="input">
-                    <option value="recycle" selected>Send to Recycle Bin (Recommended)</option>
-                    <option value="permanent">Delete permanently</option>
-                  </select>
-                </div>
-              </div>
-              <div class="two-col mt-12">
-                <div>
-                  <label class="field-label">Excluded Folder Names (comma-separated)</label>
-                  <input type="text" id="sync-excludes" class="input" placeholder=".git, node_modules, Temp">
-                </div>
-                <div class="checkbox-align">
-                  <label class="checkbox-label">
-                    <input type="checkbox" id="sync-fast-init" checked>
-                    <span>Use Fast Catalog Setup if SSD isn't cataloged yet</span>
-                  </label>
-                </div>
-              </div>
-            </div>
-
-            <div class="action-bar">
-              <button id="btn-sync-preview" class="btn btn-primary">1. Safe Preview (Check Duplicates First)</button>
-              <button id="btn-sync-run" class="btn btn-emerald">2. Start Sync to SSD</button>
-            </div>
-          </div>
-
-          <!-- Preview / Sync Results -->
-          <div id="sync-results-card" class="card hidden">
-            <div class="kpi-grid" id="sync-kpi-grid"></div>
-            <div class="toolbar">
-              <input type="text" id="sync-filter-q" class="input search-input" placeholder="Search file name or matched path...">
-              <select id="sync-filter-status" class="input w-auto">
-                <option value="All">All Statuses</option>
-                <option value="New">New (Will Copy)</option>
-                <option value="DuplicateOnDestination">Already on SSD</option>
-                <option value="DuplicateInBatch">Duplicate Inside Inbox</option>
-                <option value="InUse">In Use / Active Upload</option>
-                <option value="NeedsTargetCheck">Needs SSD Plugged In</option>
-                <option value="Error">Errors</option>
-              </select>
-              <select id="sync-filter-sort" class="input w-auto">
-                <option value="path">Sort: Name</option>
-                <option value="size">Sort: Largest First</option>
-                <option value="status">Sort: Status</option>
-              </select>
-            </div>
-            <div class="table-wrap">
-              <table class="data-table">
+            <div class="pane-table-wrap" id="left-table-wrap">
+              <table class="grid-table">
                 <thead>
                   <tr>
-                    <th>Status</th>
-                    <th>Incoming File</th>
-                    <th class="num">Size</th>
-                    <th>Match / Details</th>
+                    <th data-pane="left" data-sort="name" class="sortable">Name</th>
+                    <th data-pane="left" data-sort="size" class="sortable num" style="width:88px">Size</th>
+                    <th data-pane="left" data-sort="modified" class="sortable" style="width:124px">Modified</th>
+                    <th data-pane="left" data-sort="status" class="sortable" style="width:76px">Status</th>
                   </tr>
                 </thead>
-                <tbody id="sync-table-body"></tbody>
+                <tbody id="left-tbody"></tbody>
               </table>
             </div>
-            <div class="pagination" id="sync-pagination"></div>
-          </div>
-        </section>
-
-        <!-- VIEW 3: FIND DUPLICATES -->
-        <section id="view-duplicates" class="view">
-          <header class="view-header">
-            <div>
-              <h1>Find Duplicates</h1>
-              <p class="subtitle">100% read-only scan. Finds exact identical files (even if renamed) and lets you open their folders.</p>
-            </div>
-            <div class="row-gap">
-              <select id="dup-past-reports" class="input w-auto">
-                <option value="">Past Reports…</option>
-              </select>
-              <button id="btn-open-past-report" class="btn btn-secondary hidden">Open HTML Report</button>
-            </div>
-          </header>
-
-          <div class="card">
-            <div class="row-between wrap-gap mb-12">
-              <div style="flex:1;min-width:260px">
-                <label class="field-label">Scan Mode</label>
-                <select id="dup-scan-mode" class="input">
-                  <option value="sha256" selected>Exact Duplicates — Built-in (SHA-256, Zero Dependencies)</option>
-                  <option value="exact_cached">Exact Duplicates — Czkawka Fast Cached (BLAKE3)</option>
-                  <option value="similar_images">Similar Photos — Czkawka Visual Match (Resized / Re-saved)</option>
-                  <option value="similar_music">Similar Music — Czkawka (Same Song / Tags / Audio)</option>
-                  <option value="similar_videos">Similar Videos — Czkawka (Requires ffmpeg)</option>
-                  <option value="broken_files">Broken / Corrupt Media &amp; Archives — Czkawka</option>
-                  <option value="empty_folders">Empty Folders — Czkawka</option>
-                </select>
-              </div>
-              <div id="dup-czk-status" class="muted" style="font-size:12px;padding-top:18px"></div>
-            </div>
-
-            <div id="dup-czk-image-opts" class="adv-drawer hidden" style="margin-top:0;margin-bottom:14px">
-              <div class="two-col">
-                <div>
-                  <label class="field-label">Visual Match Strictness (0 = Strictest, 40 = Loosest)</label>
-                  <select id="dup-img-diff" class="input">
-                    <option value="5">Very Strict (5) — Near identical</option>
-                    <option value="15" selected>Balanced (15) — Re-compressed / WhatsApp / PNG↔JPG</option>
-                    <option value="25">Relaxed (25) — Resized / Minor crops</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="field-label">Photo Detail Level</label>
-                  <select id="dup-img-hashsize" class="input">
-                    <option value="8">Fast (8)</option>
-                    <option value="16" selected>Balanced (16)</option>
-                    <option value="32">High Detail (32)</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            <div id="dup-czk-music-opts" class="adv-drawer hidden" style="margin-top:0;margin-bottom:14px">
-              <label class="field-label">Music Comparison Mode</label>
-              <select id="dup-music-method" class="input">
-                <option value="TAGS" selected>By Song Title &amp; Artist Tags (Very Fast)</option>
-                <option value="CONTENT">By Audio Fingerprint (Catches untagged MP3s)</option>
-              </select>
-            </div>
-
-            <label class="field-label">Select Drives or Folders to Scan</label>
-            <div id="dup-drive-checks" class="drive-check-grid"></div>
-            <div class="input-row mt-12">
-              <input type="text" id="dup-extra-path" class="input mono" placeholder="Or paste a folder path, e.g. E:\pic">
-              <button id="btn-dup-add-folder" class="btn btn-secondary">Add Folder…</button>
-            </div>
-            <div id="dup-custom-paths" class="chip-row mt-8"></div>
-
-            <div class="row-between wrap-gap mt-12">
-              <label class="checkbox-label">
-                <input type="checkbox" id="dup-skip-empty" checked>
-                <span>Skip empty (0-byte) files</span>
-              </label>
-              <button id="dup-adv-toggle" class="btn btn-ghost btn-sm">Advanced Options ▾</button>
-            </div>
-
-            <div id="dup-adv-drawer" class="adv-drawer hidden">
-              <div class="two-col">
-                <div>
-                  <label class="field-label">Parallel Hashing Threads</label>
-                  <select id="dup-threads" class="input">
-                    <option value="2">2 threads (Gentle for external USB/HDD)</option>
-                    <option value="4" selected>4 threads (Balanced)</option>
-                    <option value="8">8 threads (Fast NVMe SSD)</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="field-label">Extra Excluded Folder Names</label>
-                  <input type="text" id="dup-excludes" class="input" placeholder=".git, node_modules">
-                </div>
-              </div>
-            </div>
-
-            <div class="action-bar">
-              <button id="btn-dup-scan" class="btn btn-primary">Start Read-Only Duplicate Scan</button>
-            </div>
+            <div class="pane-foot tabular" id="left-foot">0 items</div>
           </div>
 
-          <div id="dup-results-card" class="card hidden">
-            <div class="kpi-grid" id="dup-kpi-grid"></div>
-            <div class="toolbar">
-              <input type="text" id="dup-filter-q" class="input search-input" placeholder="Search path, folder, or hash...">
-              <select id="dup-filter-sort" class="input w-auto">
-                <option value="wasted">Sort: Most Space Wasted</option>
-                <option value="copies">Sort: Most Copies</option>
-                <option value="size">Sort: Largest File Size</option>
-              </select>
-              <button id="btn-dup-open-html" class="btn btn-secondary hidden">Open Full HTML Report</button>
+          <div class="v-splitter" id="pane-splitter" title="Drag to resize panes"></div>
+
+          <!-- RIGHT PANE (DESTINATION) -->
+          <div class="pane" id="pane-right" style="flex:1 1 50%">
+            <div class="pane-head">
+              <span class="pane-title">Destination</span>
+              <div id="right-drive-bar" class="drive-bar"></div>
             </div>
-            <div id="dup-groups-list" class="dup-groups"></div>
-            <div class="pagination" id="dup-pagination"></div>
+            <div class="path-bar">
+              <button id="right-up" class="btn btn-xs" title="Parent Folder">&#8593;</button>
+              <input type="text" id="right-path" class="path-input mono" placeholder="F:\">
+              <button id="right-browse" class="btn btn-xs">...</button>
+            </div>
+            <div class="pane-table-wrap" id="right-table-wrap">
+              <table class="grid-table">
+                <thead>
+                  <tr>
+                    <th data-pane="right" data-sort="name" class="sortable">Name</th>
+                    <th data-pane="right" data-sort="size" class="sortable num" style="width:88px">Size</th>
+                    <th data-pane="right" data-sort="modified" class="sortable" style="width:124px">Modified</th>
+                    <th data-pane="right" data-sort="status" class="sortable" style="width:76px">Status</th>
+                  </tr>
+                </thead>
+                <tbody id="right-tbody"></tbody>
+              </table>
+            </div>
+            <div class="pane-foot tabular" id="right-foot">0 items</div>
           </div>
-        </section>
+        </div>
+      </section>
 
-        <!-- VIEW 4: DRIVE CATALOG -->
-        <section id="view-catalog" class="view">
-          <header class="view-header">
-            <div>
-              <h1>Drive Catalog</h1>
-              <p class="subtitle">Remember what's already stored on your SSDs—so future checks take seconds even before you copy.</p>
-            </div>
-            <button id="btn-catalog-custom" class="btn btn-secondary">Catalog Custom Folder…</button>
-          </header>
-
-          <div class="card info-callout">
-            <strong>Fast Metadata Mode vs. Full Offline Mode:</strong> Fast Mode catalogs every file's name, size, and timestamp in seconds and computes exact hashes lazily if a matching size appears later. Full Offline Mode computes every SHA-256 upfront so Smart Sync can verify files even when your SSD is unplugged.
+      <!-- VIEW 2: DUPLICATES -->
+      <section id="view-duplicates" class="view">
+        <div class="subbar wrap">
+          <div class="row-gap">
+            <div id="dup-drive-checks" class="row-gap"></div>
+            <button id="btn-dup-add-folder" class="btn">+ Folder</button>
+            <select id="dup-scan-mode" class="input-sm">
+              <option value="sha256" selected>Exact (SHA-256)</option>
+              <option value="exact_cached">Cached (BLAKE3)</option>
+              <option value="similar_images">Similar Photos</option>
+              <option value="similar_music">Similar Music</option>
+              <option value="similar_videos">Similar Videos</option>
+              <option value="broken_files">Broken Files</option>
+              <option value="empty_folders">Empty Folders</option>
+            </select>
+            <button id="btn-dup-scan" class="btn btn-primary">Scan</button>
+            <button id="btn-dup-cancel" class="btn btn-danger hidden">Cancel</button>
           </div>
+          <div class="row-gap">
+            <input type="text" id="dup-filter-q" class="input-sm" style="width:180px" placeholder="Filter path / hash...">
+            <select id="dup-filter-sort" class="input-sm">
+              <option value="wasted">Sort: Wasted</option>
+              <option value="copies">Sort: Copies</option>
+              <option value="size">Sort: Size</option>
+            </select>
+            <button id="btn-dup-open-html" class="btn hidden">Export HTML</button>
+            <select id="dup-past-reports" class="input-sm">
+              <option value="">Reports...</option>
+            </select>
+          </div>
+        </div>
+        <div id="dup-custom-paths" class="subbar-chips hidden"></div>
 
-          <div id="catalog-list" class="catalog-grid"></div>
-        </section>
+        <div class="view-body-scroll">
+          <table class="grid-table">
+            <thead>
+              <tr>
+                <th style="width:120px">Group</th>
+                <th class="num" style="width:88px">Size</th>
+                <th class="num" style="width:62px">Copies</th>
+                <th>Path</th>
+                <th style="width:160px">Details</th>
+                <th style="width:136px">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="dup-tbody"></tbody>
+          </table>
+        </div>
+        <div class="pager-bar tabular" id="dup-pagination"></div>
+      </section>
 
-        <!-- VIEW 5: PHONE & MAC SHARING -->
-        <section id="view-sharing" class="view">
-          <header class="view-header">
-            <div>
-              <h1>Phone &amp; Mac Sharing</h1>
-              <p class="subtitle">Turn your PC Inbox or External SSD into a private Wi-Fi drive accessible from iPhone, iPad, Mac, Android &amp; Windows.</p>
-            </div>
-          </header>
+      <!-- VIEW 3: DRIVE CATALOGS -->
+      <section id="view-catalog" class="view">
+        <div class="subbar">
+          <div class="row-gap">
+            <button id="btn-catalog-custom" class="btn btn-primary">+ Catalog Folder</button>
+            <button id="btn-catalog-refresh" class="btn">Refresh</button>
+          </div>
+          <span class="muted tabular" id="catalog-summary">0 catalogs</span>
+        </div>
+        <div class="view-body-scroll">
+          <table class="grid-table">
+            <thead>
+              <tr>
+                <th>Drive</th>
+                <th style="width:110px">Serial</th>
+                <th style="width:120px">Status</th>
+                <th class="num" style="width:95px">Files</th>
+                <th class="num" style="width:95px">Size</th>
+                <th style="width:135px">Last Updated</th>
+                <th style="width:190px">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="catalog-tbody"></tbody>
+          </table>
+        </div>
+      </section>
 
-          <div class="card">
-            <label class="field-label">1. Choose What to Share Over Wi-Fi</label>
-            <div class="mode-cards">
-              <label class="mode-card selected" data-mode="StagingOnly">
-                <input type="radio" name="shareMode" value="StagingOnly" checked>
-                <div class="mode-title">PC Inbox Only <span class="badge badge-ok">Recommended</span></div>
-                <div class="mode-desc">Shares <code>D:\NAS_Staging</code> 24/7 while your PC is on. Safe when you unplug your SSD; sync later with Smart Sync.</div>
-              </label>
-              <label class="mode-card" data-mode="Both">
-                <input type="radio" name="shareMode" value="Both">
-                <div class="mode-title">PC Inbox + External SSD</div>
-                <div class="mode-desc">Shares both your always-on PC Inbox and your attached external SSD drive letter directly.</div>
-              </label>
-              <label class="mode-card" data-mode="ExternalSsdOnly">
-                <input type="radio" name="shareMode" value="ExternalSsdOnly">
-                <div class="mode-title">External SSD Only</div>
-                <div class="mode-desc">Shares only your external SSD directly over Wi-Fi (keep it plugged in while other devices access it).</div>
-              </label>
-            </div>
-
-            <div id="share-staging-row" class="two-col mt-16">
-              <div>
-                <label class="field-label">PC Inbox Folder</label>
-                <div class="input-row">
-                  <input type="text" id="share-staging-path" class="input mono" value="D:\NAS_Staging">
-                  <button id="share-staging-browse" class="btn btn-secondary">Browse…</button>
+      <!-- VIEW 4: NAS SHARE -->
+      <section id="view-sharing" class="view">
+        <div class="nas-grid">
+          <div class="nas-panel">
+            <div class="panel-title">Share Configuration</div>
+            <div class="form-grid">
+              <div class="form-row">
+                <label class="lbl">Mode</label>
+                <div class="row-gap">
+                  <label class="rad"><input type="radio" name="shareMode" value="StagingOnly" checked> Inbox Only</label>
+                  <label class="rad"><input type="radio" name="shareMode" value="Both"> Inbox + SSD</label>
+                  <label class="rad"><input type="radio" name="shareMode" value="ExternalSsdOnly"> SSD Only</label>
                 </div>
               </div>
-              <div>
-                <label class="field-label">Network Share Name</label>
-                <input type="text" id="share-staging-name" class="input" value="NAS_Inbox">
+              <div class="form-row" id="share-staging-row">
+                <label class="lbl">Inbox Path</label>
+                <div class="input-grp">
+                  <input type="text" id="share-staging-path" class="input-sm mono" value="D:\NAS_Staging">
+                  <button id="share-staging-browse" class="btn btn-xs">...</button>
+                </div>
+              </div>
+              <div class="form-row" id="share-staging-name-row">
+                <label class="lbl">Share Name</label>
+                <input type="text" id="share-staging-name" class="input-sm" value="NAS_Inbox">
+              </div>
+              <div class="form-row hidden" id="share-ssd-row">
+                <label class="lbl">SSD Drive</label>
+                <div class="input-grp">
+                  <select id="share-ssd-letter" class="input-sm"></select>
+                  <input type="text" id="share-ssd-name" class="input-sm" value="ExternalSSD" style="width:120px">
+                </div>
+              </div>
+              <div class="form-row">
+                <label class="lbl">Local User</label>
+                <label class="rad"><input type="checkbox" id="share-create-user" checked> Create / update user</label>
+              </div>
+              <div id="share-user-fields">
+                <div class="form-row">
+                  <label class="lbl">Username</label>
+                  <input type="text" id="share-username" class="input-sm" value="nasuser">
+                </div>
+                <div class="form-row">
+                  <label class="lbl">Password</label>
+                  <input type="password" id="share-password" class="input-sm" placeholder="Password">
+                </div>
+                <div class="form-row">
+                  <label class="lbl">Confirm</label>
+                  <input type="password" id="share-password-confirm" class="input-sm" placeholder="Confirm">
+                </div>
+              </div>
+              <div class="form-row">
+                <label class="lbl"></label>
+                <button id="btn-apply-sharing" class="btn btn-primary">Apply (Admin)</button>
               </div>
             </div>
-
-            <div id="share-ssd-row" class="two-col mt-12 hidden">
-              <div>
-                <label class="field-label">External SSD Drive Letter</label>
-                <select id="share-ssd-letter" class="input"></select>
-              </div>
-              <div>
-                <label class="field-label">SSD Network Share Name</label>
-                <input type="text" id="share-ssd-name" class="input" value="ExternalSSD">
-              </div>
-            </div>
-
-            <div class="divider"></div>
-
-            <label class="checkbox-label">
-              <input type="checkbox" id="share-create-user" checked>
-              <span>Create/update a dedicated local login (recommended for iPhone, iPad, Mac &amp; Android if you sign in to Windows with a PIN)</span>
-            </label>
-
-            <div id="share-user-fields" class="three-col mt-12">
-              <div>
-                <label class="field-label">NAS Username</label>
-                <input type="text" id="share-username" class="input" value="nasuser">
-              </div>
-              <div>
-                <label class="field-label">NAS Password</label>
-                <input type="password" id="share-password" class="input" placeholder="Enter password">
-              </div>
-              <div>
-                <label class="field-label">Confirm Password</label>
-                <input type="password" id="share-password-confirm" class="input" placeholder="Confirm password">
-              </div>
-            </div>
-
-            <div class="action-bar">
-              <button id="btn-apply-sharing" class="btn btn-primary">Apply Sharing Settings (UAC Admin Prompt)</button>
-            </div>
-            <div id="share-setup-result" class="setup-result hidden"></div>
+            <pre id="share-setup-log" class="log-box hidden"></pre>
           </div>
 
-          <div class="card">
-            <div class="row-between wrap-gap mb-12">
-              <h2 class="section-title m-0">How to Connect Your Devices</h2>
-              <div class="tabs" id="device-tabs">
-                <button class="tab-btn active" data-dev="ios">iPhone / iPad</button>
-                <button class="tab-btn" data-dev="mac">Mac</button>
-                <button class="tab-btn" data-dev="android">Android</button>
-                <button class="tab-btn" data-dev="windows">Windows</button>
-                <button class="tab-btn" data-dev="remote">Outside Wi-Fi</button>
-              </div>
-            </div>
-            <div id="device-guide-body"></div>
+          <div class="nas-panel">
+            <div class="panel-title">SMB Endpoints &amp; Health</div>
+            <table class="grid-table">
+              <thead>
+                <tr>
+                  <th style="width:110px">Target</th>
+                  <th>Address</th>
+                  <th style="width:70px">Action</th>
+                </tr>
+              </thead>
+              <tbody id="nas-endpoints-tbody"></tbody>
+            </table>
+
+            <div class="panel-title mt-8">Service &amp; Share Health</div>
+            <table class="grid-table">
+              <thead>
+                <tr>
+                  <th style="width:140px">Check</th>
+                  <th style="width:90px">State</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="nas-health-tbody"></tbody>
+            </table>
           </div>
-        </section>
-      </div>
+        </div>
+      </section>
     </main>
+
+    <div class="h-splitter" id="dock-splitter" title="Drag to resize queue dock"></div>
+
+    <!-- ZONE 3: Bottom Transfer Queue & Log Dock (150px) -->
+    <footer class="dock" id="bottom-dock">
+      <div class="dock-head">
+        <div class="row-gap">
+          <button class="dock-tab active" data-dock="queue">Active / Queue</button>
+          <button class="dock-tab" data-dock="skipped">Skipped (Duplicates)</button>
+          <button class="dock-tab" data-dock="completed">Completed</button>
+          <button class="dock-tab" data-dock="log">Log</button>
+        </div>
+        <div class="row-gap">
+          <div class="dock-progress hidden" id="dock-progress">
+            <span id="dock-prog-stage" class="tag tag-info">IDLE</span>
+            <div class="dock-bar-track"><div id="dock-bar-fill" class="dock-bar-fill" style="width:0%"></div></div>
+            <span id="dock-prog-pct" class="tabular">0%</span>
+            <span id="dock-prog-speed" class="tabular muted"></span>
+          </div>
+          <button id="btn-dock-toggle" class="btn btn-xs" title="Collapse / Expand">&#9662;</button>
+        </div>
+      </div>
+      <div class="dock-body" id="dock-body">
+        <div id="dock-pane-queue" class="dock-pane active">
+          <table class="grid-table">
+            <thead><tr><th style="width:80px">Status</th><th>Item / Task</th><th class="num" style="width:90px">Size</th><th>Details</th></tr></thead>
+            <tbody id="dock-queue-tbody"></tbody>
+          </table>
+        </div>
+        <div id="dock-pane-skipped" class="dock-pane">
+          <table class="grid-table">
+            <thead><tr><th style="width:90px">Reason</th><th>Source File</th><th class="num" style="width:90px">Size</th><th>Existing Match</th></tr></thead>
+            <tbody id="dock-skipped-tbody"></tbody>
+          </table>
+        </div>
+        <div id="dock-pane-completed" class="dock-pane">
+          <table class="grid-table">
+            <thead><tr><th style="width:80px">Result</th><th>Task</th><th>Summary</th><th style="width:75px">Time</th></tr></thead>
+            <tbody id="dock-completed-tbody"></tbody>
+          </table>
+        </div>
+        <div id="dock-pane-log" class="dock-pane">
+          <div id="dock-log-lines" class="dock-log mono"></div>
+        </div>
+      </div>
+    </footer>
+
+    <!-- ZONE 4: Bottom Status Bar (24px) -->
+    <div class="statusbar tabular">
+      <div class="sb-item" id="sb-smb">SMB: Checking...</div>
+      <div class="sep-v"></div>
+      <div class="sb-item" id="sb-catalog">Catalogs: —</div>
+      <div class="sep-v"></div>
+      <div class="sb-item sb-right" id="sb-state">State: Ready</div>
+    </div>
   </div>
 
-  <div id="toast-host" class="toast-host" aria-live="polite"></div>
+  <!-- Right-Click Context Menu -->
+  <div id="ctx-menu" class="ctx-menu hidden">
+    <button id="ctx-open-explorer" class="ctx-item">Open in Explorer</button>
+    <button id="ctx-copy-path" class="ctx-item">Copy Path</button>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal-win">
+      <div class="modal-head">
+        <span>Settings</span>
+        <button id="btn-close-settings" class="btn btn-xs">&times;</button>
+      </div>
+      <div class="modal-body form-grid">
+        <div class="form-row">
+          <label class="lbl">Dest Subfolder</label>
+          <input type="text" id="set-subdir" class="input-sm" placeholder="Optional (e.g. NAS_Imports)">
+        </div>
+        <div class="form-row">
+          <label class="lbl">Name Conflict</label>
+          <select id="set-conflict" class="input-sm">
+            <option value="Rename" selected>Auto-rename (2)</option>
+            <option value="Skip">Skip</option>
+            <option value="Overwrite">Overwrite</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label class="lbl">Move Delete</label>
+          <select id="set-move-removal" class="input-sm">
+            <option value="recycle" selected>Recycle Bin</option>
+            <option value="permanent">Permanent</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label class="lbl">Fast Init</label>
+          <label class="rad"><input type="checkbox" id="set-fast-init" checked> Metadata catalog if unindexed</label>
+        </div>
+        <div class="form-row">
+          <label class="lbl">Exclude Dirs</label>
+          <input type="text" id="set-excludes" class="input-sm mono" placeholder=".git, node_modules">
+        </div>
+        <div class="form-row">
+          <label class="lbl">Threads</label>
+          <select id="set-threads" class="input-sm">
+            <option value="2">2</option>
+            <option value="4" selected>4</option>
+            <option value="8">8</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label class="lbl">Empty Files</label>
+          <label class="rad"><input type="checkbox" id="set-skip-empty" checked> Skip 0-byte files</label>
+        </div>
+        <div class="form-row">
+          <label class="lbl">Photo Match</label>
+          <div class="input-grp">
+            <select id="set-img-diff" class="input-sm">
+              <option value="5">Strict (5)</option>
+              <option value="15" selected>Balanced (15)</option>
+              <option value="25">Relaxed (25)</option>
+            </select>
+            <select id="set-img-hashsize" class="input-sm" style="width:90px">
+              <option value="8">Hash 8</option>
+              <option value="16" selected>Hash 16</option>
+              <option value="32">Hash 32</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <label class="lbl">Music Match</label>
+          <select id="set-music-method" class="input-sm">
+            <option value="TAGS" selected>Tags (Title / Artist)</option>
+            <option value="CONTENT">Audio Fingerprint</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button id="btn-save-settings" class="btn btn-primary">Done</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/app.js"></script>
 </body>
 </html>

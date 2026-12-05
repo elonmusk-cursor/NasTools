@@ -595,7 +595,8 @@ namespace NasTools
             var list = new List<IndexEntry>();
             if (!File.Exists(indexPath)) return list;
 
-            using (var reader = new StreamReader(indexPath, Encoding.UTF8))
+            using (var fs = new FileStream(indexPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var reader = new StreamReader(fs, Encoding.UTF8))
             {
                 string header = reader.ReadLine();
                 if (header == null) return list;

@@ -175,7 +175,8 @@ namespace NasToolsGui
 
         public static string ResolveNasToolsRoot()
         {
-            string exeDir = AppDomain.CurrentDomain.BaseDirectory;
+            string asmLoc = typeof(NasToolsServer).Assembly.Location;
+            string exeDir = !string.IsNullOrEmpty(asmLoc) ? Path.GetDirectoryName(asmLoc) : AppDomain.CurrentDomain.BaseDirectory;
             DirectoryInfo dir = new DirectoryInfo(exeDir);
             for (int i = 0; i < 4 && dir != null; i++)
             {
@@ -643,6 +644,15 @@ namespace NasToolsGui
                     return;
                 }
 
+                if (path == "/api/fs/list" && req.HttpMethod == "GET")
+                {
+                    string fsPath = req.QueryString["path"] ?? "";
+                    string catalogId = req.QueryString["catalogId"] ?? "";
+                    string subPath = req.QueryString["subPath"] ?? "";
+                    WriteJson(resp, 200, ListDirectoryOrCatalog(fsPath, catalogId, subPath));
+                    return;
+                }
+
                 if (path == "/api/catalog/list" && req.HttpMethod == "GET")
                 {
                     WriteJson(resp, 200, GetCatalogList());
@@ -691,8 +701,9 @@ namespace NasToolsGui
                     var body = ReadJsonBody(req);
                     string sourcePath = GetDictString(body, "sourcePath", "");
                     string targetPath = GetDictString(body, "targetPath", "");
+                    string catalogId = GetDictString(body, "catalogId", "");
                     string[] excludeDirs = GetDictStringArray(body, "excludeDirs");
-                    GuiJob job = StartSyncPreviewJob(sourcePath, targetPath, excludeDirs);
+                    GuiJob job = StartSyncPreviewJob(sourcePath, targetPath, catalogId, excludeDirs);
                     WriteJson(resp, 200, SerializeJobSummary(job));
                     return;
                 }
@@ -1245,7 +1256,8 @@ namespace NasToolsGui
             long hashedFiles = 0;
             long totalBytes = 0;
 
-            using (var sr = new StreamReader(indexPath, Encoding.UTF8))
+            using (var fs = new FileStream(indexPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var sr = new StreamReader(fs, Encoding.UTF8))
             {
                 sr.ReadLine(); // header
                 string line;
@@ -1306,6 +1318,7 @@ namespace NasToolsGui
                 row["driveLetter"] = drv["driveLetter"];
                 row["targetPath"] = drv["rootPath"];
                 row["safeId"] = safeId;
+                row["serialNumber"] = ExtractSerialFromSafeId(safeId);
                 row["fileSystem"] = drv["fileSystem"];
                 row["isMounted"] = true;
                 row["hasCatalog"] = hasCat;
@@ -1323,10 +1336,11 @@ namespace NasToolsGui
                     if (seenIndexFiles.Contains(fn)) continue;
                     string safeId = fn.Substring(0, fn.Length - ".master.csv".Length);
                     var row = new Dictionary<string, object>();
-                    row["name"] = safeId + " (Offline / Unplugged)";
+                    row["name"] = safeId + " (Offline)";
                     row["driveLetter"] = null;
                     row["targetPath"] = null;
                     row["safeId"] = safeId;
+                    row["serialNumber"] = ExtractSerialFromSafeId(safeId);
                     row["fileSystem"] = "";
                     row["isMounted"] = false;
                     row["hasCatalog"] = true;
@@ -1336,6 +1350,242 @@ namespace NasToolsGui
             }
 
             return results;
+        }
+
+        private static string ExtractSerialFromSafeId(string safeId)
+        {
+            if (string.IsNullOrEmpty(safeId)) return "";
+            int idx = safeId.LastIndexOf('_');
+            return (idx >= 0 && idx < safeId.Length - 1) ? safeId.Substring(idx + 1) : safeId;
+        }
+
+        private Dictionary<string, object> ListDirectoryOrCatalog(string rawPath, string catalogId, string subPath)
+        {
+            if (!string.IsNullOrWhiteSpace(catalogId))
+            {
+                return ListOfflineCatalogFolder(catalogId.Trim(), subPath ?? "");
+            }
+
+            var d = new Dictionary<string, object>();
+            if (string.IsNullOrWhiteSpace(rawPath))
+            {
+                d["exists"] = false;
+                d["offline"] = false;
+                d["path"] = "";
+                d["parentPath"] = null;
+                d["items"] = new List<object>();
+                return d;
+            }
+
+            string full = Path.GetFullPath(rawPath.Trim());
+            if (!Directory.Exists(full))
+            {
+                // Fallback: if drive root has a saved catalog in indexes\, indicate offline availability
+                d["exists"] = false;
+                d["offline"] = false;
+                d["path"] = full;
+                d["parentPath"] = null;
+                d["items"] = new List<object>();
+                d["error"] = "Path not found or drive disconnected.";
+                return d;
+            }
+
+            string root = Path.GetPathRoot(full);
+            string parentPath = null;
+            if (!string.Equals(full.TrimEnd('\\'), root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            {
+                DirectoryInfo par = Directory.GetParent(full);
+                if (par != null) parentPath = par.FullName;
+            }
+
+            var dirs = new List<Dictionary<string, object>>();
+            var files = new List<Dictionary<string, object>>();
+            long totalBytes = 0;
+            bool truncated = false;
+            const int maxItems = 2500;
+
+            try
+            {
+                var di = new DirectoryInfo(full);
+                foreach (FileSystemInfo fsi in di.EnumerateFileSystemInfos())
+                {
+                    if (dirs.Count + files.Count >= maxItems)
+                    {
+                        truncated = true;
+                        break;
+                    }
+                    if ((fsi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    string name = fsi.Name;
+                    if (string.Equals(name, "$RECYCLE.BIN", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(name, "System Volume Information", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var dirInfo = fsi as DirectoryInfo;
+                    if (dirInfo != null)
+                    {
+                        var row = new Dictionary<string, object>();
+                        row["name"] = name;
+                        row["fullPath"] = dirInfo.FullName;
+                        row["isDir"] = true;
+                        row["size"] = 0L;
+                        row["modified"] = dirInfo.LastWriteTime.ToString("yyyy-MM-dd HH:mm");
+                        row["modifiedTicks"] = dirInfo.LastWriteTimeUtc.Ticks;
+                        row["status"] = "";
+                        dirs.Add(row);
+                    }
+                    else
+                    {
+                        var fileInfo = fsi as FileInfo;
+                        if (fileInfo != null)
+                        {
+                            totalBytes += fileInfo.Length;
+                            var row = new Dictionary<string, object>();
+                            row["name"] = name;
+                            row["fullPath"] = fileInfo.FullName;
+                            row["isDir"] = false;
+                            row["size"] = fileInfo.Length;
+                            row["modified"] = fileInfo.LastWriteTime.ToString("yyyy-MM-dd HH:mm");
+                            row["modifiedTicks"] = fileInfo.LastWriteTimeUtc.Ticks;
+                            row["status"] = "";
+                            files.Add(row);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                d["error"] = ex.Message;
+            }
+
+            dirs.Sort(delegate(Dictionary<string, object> a, Dictionary<string, object> b)
+            {
+                return string.Compare(Convert.ToString(a["name"]), Convert.ToString(b["name"]), StringComparison.OrdinalIgnoreCase);
+            });
+            files.Sort(delegate(Dictionary<string, object> a, Dictionary<string, object> b)
+            {
+                return string.Compare(Convert.ToString(a["name"]), Convert.ToString(b["name"]), StringComparison.OrdinalIgnoreCase);
+            });
+
+            var items = new List<Dictionary<string, object>>(dirs.Count + files.Count);
+            items.AddRange(dirs);
+            items.AddRange(files);
+
+            d["exists"] = true;
+            d["offline"] = false;
+            d["path"] = full;
+            d["parentPath"] = parentPath;
+            d["dirCount"] = dirs.Count;
+            d["fileCount"] = files.Count;
+            d["totalBytes"] = totalBytes;
+            d["truncated"] = truncated;
+            d["items"] = items;
+            return d;
+        }
+
+        private Dictionary<string, object> ListOfflineCatalogFolder(string safeId, string rawSubPath)
+        {
+            string idxFile = Path.Combine(_indexesDir, SanitizeId(safeId) + ".master.csv");
+            var d = new Dictionary<string, object>();
+            if (!File.Exists(idxFile))
+            {
+                d["exists"] = false;
+                d["offline"] = true;
+                d["error"] = "Catalog file not found.";
+                d["items"] = new List<object>();
+                return d;
+            }
+
+            string cleanSub = (rawSubPath ?? "").Replace('/', '\\').Trim('\\');
+            string prefix = string.IsNullOrEmpty(cleanSub) ? "" : (cleanSub + "\\");
+            string parentSub = null;
+            if (!string.IsNullOrEmpty(cleanSub))
+            {
+                int lastSlash = cleanSub.LastIndexOf('\\');
+                parentSub = lastSlash > 0 ? cleanSub.Substring(0, lastSlash) : "";
+            }
+
+            var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var dirs = new List<Dictionary<string, object>>();
+            var files = new List<Dictionary<string, object>>();
+            long totalBytes = 0;
+            bool truncated = false;
+            const int maxItems = 2500;
+
+            List<IndexEntry> entries = FastEngine.LoadMasterIndex(idxFile);
+            for (int i = 0; i < entries.Count; i++)
+            {
+                if (dirs.Count + files.Count >= maxItems)
+                {
+                    truncated = true;
+                    break;
+                }
+                IndexEntry e = entries[i];
+                string rel = (e.RelativePath ?? "").Replace('/', '\\').TrimStart('\\');
+                if (!string.IsNullOrEmpty(prefix))
+                {
+                    if (!rel.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    rel = rel.Substring(prefix.Length);
+                }
+                if (string.IsNullOrEmpty(rel)) continue;
+
+                int slash = rel.IndexOf('\\');
+                if (slash >= 0)
+                {
+                    string dirName = rel.Substring(0, slash);
+                    if (seenDirs.Add(dirName))
+                    {
+                        var row = new Dictionary<string, object>();
+                        row["name"] = dirName;
+                        row["fullPath"] = string.IsNullOrEmpty(cleanSub) ? dirName : (cleanSub + "\\" + dirName);
+                        row["isDir"] = true;
+                        row["size"] = 0L;
+                        row["modified"] = "";
+                        row["modifiedTicks"] = 0L;
+                        row["status"] = "OFFLINE";
+                        dirs.Add(row);
+                    }
+                }
+                else
+                {
+                    totalBytes += e.Size;
+                    var row = new Dictionary<string, object>();
+                    row["name"] = rel;
+                    row["fullPath"] = string.IsNullOrEmpty(cleanSub) ? rel : (cleanSub + "\\" + rel);
+                    row["isDir"] = false;
+                    row["size"] = e.Size;
+                    row["modified"] = e.LastWriteUtcTicks > 0
+                        ? DateTime.FromFileTimeUtc(e.LastWriteUtcTicks).ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+                        : "";
+                    row["modifiedTicks"] = e.LastWriteUtcTicks;
+                    row["status"] = string.IsNullOrEmpty(e.Sha256) ? "META" : "OFFLINE";
+                    files.Add(row);
+                }
+            }
+
+            dirs.Sort(delegate(Dictionary<string, object> a, Dictionary<string, object> b)
+            {
+                return string.Compare(Convert.ToString(a["name"]), Convert.ToString(b["name"]), StringComparison.OrdinalIgnoreCase);
+            });
+            files.Sort(delegate(Dictionary<string, object> a, Dictionary<string, object> b)
+            {
+                return string.Compare(Convert.ToString(a["name"]), Convert.ToString(b["name"]), StringComparison.OrdinalIgnoreCase);
+            });
+
+            var items = new List<Dictionary<string, object>>(dirs.Count + files.Count);
+            items.AddRange(dirs);
+            items.AddRange(files);
+
+            d["exists"] = true;
+            d["offline"] = true;
+            d["catalogId"] = safeId;
+            d["path"] = cleanSub;
+            d["parentPath"] = parentSub;
+            d["dirCount"] = dirs.Count;
+            d["fileCount"] = files.Count;
+            d["totalBytes"] = totalBytes;
+            d["truncated"] = truncated;
+            d["items"] = items;
+            return d;
         }
 
         private static Dictionary<string, object> ValidatePathInfo(string inputPath)
@@ -1689,20 +1939,34 @@ namespace NasToolsGui
             return job;
         }
 
-        private GuiJob StartSyncPreviewJob(string sourcePath, string targetPath, string[] excludeDirs)
+        private GuiJob StartSyncPreviewJob(string sourcePath, string targetPath, string catalogId, string[] excludeDirs)
         {
             if (string.IsNullOrWhiteSpace(sourcePath) || !Directory.Exists(sourcePath))
                 throw new ArgumentException("Source folder does not exist.");
-            if (string.IsNullOrWhiteSpace(targetPath))
-                throw new ArgumentException("Target SSD drive or folder is required.");
 
             string fullSource = Path.GetFullPath(sourcePath);
-            string fullTarget = Path.GetFullPath(targetPath);
-            string indexPath = ResolveBestIndexPath(fullTarget);
-            if (!File.Exists(indexPath))
-                throw new InvalidOperationException("No Drive Catalog exists yet for " + fullTarget + ". Go to Drive Catalog (or run Smart Sync) to create one first.");
+            string indexPath = "";
+            string fullTarget = "";
+            string targetLabel = "";
 
-            GuiJob job = CreateJob("sync_preview", "Safe Preview: " + fullSource + " -> " + fullTarget);
+            if (!string.IsNullOrWhiteSpace(catalogId))
+            {
+                indexPath = Path.Combine(_indexesDir, SanitizeId(catalogId.Trim()) + ".master.csv");
+                targetLabel = "[" + catalogId.Trim() + "]";
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(targetPath))
+                    throw new ArgumentException("Target SSD drive or folder is required.");
+                fullTarget = Path.GetFullPath(targetPath);
+                indexPath = ResolveBestIndexPath(fullTarget);
+                targetLabel = fullTarget;
+            }
+
+            if (!File.Exists(indexPath))
+                throw new InvalidOperationException("No Drive Catalog exists yet for " + targetLabel + ". Create one in Drive Catalogs first.");
+
+            GuiJob job = CreateJob("sync_preview", "Preview: " + fullSource + " -> " + targetLabel);
             string[] mergedExcludes = MergeDefaultExcludes(excludeDirs);
 
             ThreadPool.QueueUserWorkItem(delegate(object state)
@@ -1710,7 +1974,7 @@ namespace NasToolsGui
                 try
                 {
                     var sw = Stopwatch.StartNew();
-                    string lazyRoot = Directory.Exists(fullTarget) ? fullTarget : null;
+                    string lazyRoot = (!string.IsNullOrEmpty(fullTarget) && Directory.Exists(fullTarget)) ? fullTarget : null;
                     List<IncomingCheckItem> items = FastEngine.CheckIncomingAgainstIndex(
                         fullSource,
                         indexPath,
@@ -1725,10 +1989,13 @@ namespace NasToolsGui
                     sw.Stop();
 
                     // Mirror local cache if updated lazily on drive index
-                    DriveMeta meta = BuildDriveMeta(fullTarget);
-                    if (lazyRoot != null && File.Exists(meta.DriveIndexPath))
+                    if (!string.IsNullOrEmpty(fullTarget))
                     {
-                        try { File.Copy(meta.DriveIndexPath, meta.LocalIndexPath, true); } catch { }
+                        DriveMeta meta = BuildDriveMeta(fullTarget);
+                        if (lazyRoot != null && File.Exists(meta.DriveIndexPath))
+                        {
+                            try { File.Copy(meta.DriveIndexPath, meta.LocalIndexPath, true); } catch { }
+                        }
                     }
 
                     long newCount = 0, newBytes = 0, dupDest = 0, dupBatch = 0, inUse = 0, needsCheck = 0, errCount = 0, savedBytes = 0;
