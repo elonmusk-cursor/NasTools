@@ -122,6 +122,7 @@ namespace NasToolsGui
         public string ErrorMessage;
         public Dictionary<string, object> Summary;
         public DuplicateScanResult DuplicateResult;
+        public CzkawkaScanResult CzkawkaResult;
         public List<IncomingCheckItem> PreviewItems;
         public CancellationTokenSource Cts;
         public readonly object SyncRoot = new object();
@@ -667,7 +668,14 @@ namespace NasToolsGui
                     string[] excludeDirs = GetDictStringArray(body, "excludeDirs");
                     bool includeEmpty = GetDictBool(body, "includeEmptyFiles", false);
                     int maxThreads = GetDictInt(body, "maxThreads", 4);
-                    GuiJob job = StartDuplicateScanJob(paths, excludeDirs, includeEmpty, maxThreads);
+                    string scanMode = GetDictString(body, "scanMode", "sha256");
+                    int imageMaxDiff = GetDictInt(body, "imageMaxDiff", 5);
+                    int imageHashSize = GetDictInt(body, "imageHashSize", 16);
+                    string musicMethod = GetDictString(body, "musicMethod", "TAGS");
+
+                    GuiJob job = string.Equals(scanMode, "sha256", StringComparison.OrdinalIgnoreCase)
+                        ? StartDuplicateScanJob(paths, excludeDirs, includeEmpty, maxThreads)
+                        : StartCzkawkaScanJob(scanMode, paths, excludeDirs, maxThreads, imageMaxDiff, imageHashSize, musicMethod);
                     WriteJson(resp, 200, SerializeJobSummary(job));
                     return;
                 }
@@ -973,6 +981,12 @@ namespace NasToolsGui
             stg["path"] = defaultStaging;
             stg["exists"] = Directory.Exists(defaultStaging);
             d["defaultStaging"] = stg;
+
+            string czkPath = CzkawkaBridge.FindCzkawkaCli(_nasRoot);
+            string ffPath = CzkawkaBridge.FindFfmpeg(_nasRoot);
+            d["czkawkaAvailable"] = !string.IsNullOrEmpty(czkPath);
+            d["czkawkaPath"] = czkPath ?? "";
+            d["ffmpegAvailable"] = !string.IsNullOrEmpty(ffPath);
 
             d["jobs"] = GetAllJobsSummary();
             return d;
@@ -1575,6 +1589,106 @@ namespace NasToolsGui
             return job;
         }
 
+        private GuiJob StartCzkawkaScanJob(
+            string scanMode,
+            string[] paths,
+            string[] excludeDirs,
+            int maxThreads,
+            int imageMaxDiff,
+            int imageHashSize,
+            string musicMethod)
+        {
+            if (paths == null || paths.Length == 0)
+                throw new ArgumentException("Select at least one drive or folder to scan.");
+
+            string czkExe = CzkawkaBridge.FindCzkawkaCli(_nasRoot);
+            if (string.IsNullOrEmpty(czkExe))
+                throw new InvalidOperationException("Czkawka CLI (windows_czkawka_cli.exe) is not installed. Run: winget install qarmin.czkawka.cli");
+
+            if (scanMode == "similar_videos" && string.IsNullOrEmpty(CzkawkaBridge.FindFfmpeg(_nasRoot)))
+                throw new InvalidOperationException("Similar Videos requires ffmpeg. Install it via: winget install Gyan.FFmpeg");
+
+            var resolved = new List<string>();
+            for (int i = 0; i < paths.Length; i++)
+            {
+                if (!string.IsNullOrWhiteSpace(paths[i]) && Directory.Exists(paths[i]))
+                    resolved.Add(Path.GetFullPath(paths[i]));
+            }
+            if (resolved.Count == 0)
+                throw new ArgumentException("None of the selected paths exist.");
+
+            GuiJob job = CreateJob("duplicate_scan", "Czkawka (" + scanMode + "): " + string.Join(", ", resolved));
+            string[] mergedExcludes = MergeDefaultExcludes(excludeDirs);
+
+            ThreadPool.QueueUserWorkItem(delegate(object state)
+            {
+                try
+                {
+                    var sw = Stopwatch.StartNew();
+                    CzkawkaScanResult res = CzkawkaBridge.RunScan(
+                        czkExe,
+                        scanMode,
+                        resolved.ToArray(),
+                        mergedExcludes,
+                        maxThreads,
+                        imageMaxDiff,
+                        imageHashSize,
+                        musicMethod,
+                        job.Cts.Token,
+                        delegate(ProgressInfo p) { UpdateJobProgress(job, p, 0); });
+                    sw.Stop();
+
+                    string csvPath, htmlPath;
+                    SaveCzkawkaReports(resolved.ToArray(), res, sw.Elapsed.TotalSeconds, out csvPath, out htmlPath);
+
+                    lock (job.SyncRoot)
+                    {
+                        job.CzkawkaResult = res;
+                        job.Status = "completed";
+                        job.CompletedUtc = DateTime.UtcNow;
+                        job.Summary["scanMode"] = scanMode;
+                        job.Summary["totalFilesScanned"] = res.Groups.Count > 0 ? res.TotalItemsFound + res.Groups.Count : 0;
+                        job.Summary["groupCount"] = res.Groups.Count;
+                        job.Summary["totalDuplicateFiles"] = res.TotalItemsFound;
+                        job.Summary["totalWastedBytes"] = res.TotalWastedBytes;
+                        job.Summary["durationSec"] = Math.Round(sw.Elapsed.TotalSeconds, 2);
+                        job.Summary["csvReportPath"] = csvPath;
+                        job.Summary["htmlReportPath"] = htmlPath;
+                        job.Progress = new ProgressInfo
+                        {
+                            Stage = "Completed",
+                            Percent = 100,
+                            Message = string.Format("Found {0:N0} groups / items via Czkawka", res.Groups.Count)
+                        };
+                    }
+                    BroadcastEvent("job_completed", SerializeJobSummary(job));
+                }
+                catch (OperationCanceledException)
+                {
+                    lock (job.SyncRoot)
+                    {
+                        job.Status = "cancelled";
+                        job.CompletedUtc = DateTime.UtcNow;
+                        job.Progress.Stage = "Cancelled";
+                        job.Progress.Message = "Czkawka scan cancelled.";
+                    }
+                    BroadcastEvent("job_cancelled", SerializeJobSummary(job));
+                }
+                catch (Exception ex)
+                {
+                    lock (job.SyncRoot)
+                    {
+                        job.Status = "failed";
+                        job.CompletedUtc = DateTime.UtcNow;
+                        job.ErrorMessage = ex.Message;
+                    }
+                    BroadcastEvent("job_failed", SerializeJobSummary(job));
+                }
+            });
+
+            return job;
+        }
+
         private GuiJob StartSyncPreviewJob(string sourcePath, string targetPath, string[] excludeDirs)
         {
             if (string.IsNullOrWhiteSpace(sourcePath) || !Directory.Exists(sourcePath))
@@ -2056,6 +2170,66 @@ namespace NasToolsGui
                 return res;
             }
 
+            if (job.Type == "duplicate_scan" && job.CzkawkaResult != null)
+            {
+                IEnumerable<CzkawkaGroup> query = job.CzkawkaResult.Groups;
+                if (!string.IsNullOrEmpty(needle))
+                {
+                    query = query.Where(delegate(CzkawkaGroup g)
+                    {
+                        if (g.HashOrKey != null && g.HashOrKey.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                        for (int i = 0; i < g.Files.Count; i++)
+                        {
+                            var f = g.Files[i];
+                            if ((f.FullPath != null && f.FullPath.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                                (f.Details != null && f.Details.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0))
+                                return true;
+                        }
+                        return false;
+                    });
+                }
+
+                if (string.Equals(sort, "copies", StringComparison.OrdinalIgnoreCase))
+                    query = query.OrderByDescending(g => g.FileCount).ThenByDescending(g => g.WastedBytes);
+                else if (string.Equals(sort, "size", StringComparison.OrdinalIgnoreCase))
+                    query = query.OrderByDescending(g => g.SizeBytes);
+                else
+                    query = query.OrderByDescending(g => g.WastedBytes).ThenByDescending(g => g.SizeBytes);
+
+                var filtered = query.ToList();
+                int total = filtered.Count;
+                var pageItems = filtered.Skip((page - 1) * pageSize).Take(pageSize).Select(delegate(CzkawkaGroup g)
+                {
+                    var gd = new Dictionary<string, object>();
+                    gd["groupId"] = g.GroupId;
+                    gd["sizeBytes"] = g.SizeBytes;
+                    gd["sha256"] = g.HashOrKey;
+                    gd["badge"] = g.Badge;
+                    gd["fileCount"] = g.FileCount;
+                    gd["wastedBytes"] = g.WastedBytes;
+                    var flist = new List<Dictionary<string, object>>(g.Files.Count);
+                    for (int i = 0; i < g.Files.Count; i++)
+                    {
+                        var f = g.Files[i];
+                        var fd = new Dictionary<string, object>();
+                        fd["fullPath"] = f.FullPath;
+                        fd["lastModified"] = f.LastModified;
+                        fd["details"] = f.Details;
+                        fd["sizeBytes"] = f.SizeBytes;
+                        flist.Add(fd);
+                    }
+                    gd["files"] = flist;
+                    return gd;
+                }).ToList();
+
+                res["total"] = total;
+                res["page"] = page;
+                res["pageSize"] = pageSize;
+                res["totalPages"] = Math.Max(1, (int)Math.Ceiling((double)total / pageSize));
+                res["items"] = pageItems;
+                return res;
+            }
+
             if (job.Type == "sync_preview" && job.PreviewItems != null)
             {
                 IEnumerable<IncomingCheckItem> query = job.PreviewItems;
@@ -2080,6 +2254,66 @@ namespace NasToolsGui
                 var filtered = query.ToList();
                 int total = filtered.Count;
                 var pageItems = filtered.Skip((page - 1) * pageSize).Take(pageSize).ToList();
+
+                res["total"] = total;
+                res["page"] = page;
+                res["pageSize"] = pageSize;
+                res["totalPages"] = Math.Max(1, (int)Math.Ceiling((double)total / pageSize));
+                res["items"] = pageItems;
+                return res;
+            }
+
+            if (job.Type == "duplicate_scan" && job.CzkawkaResult != null)
+            {
+                IEnumerable<CzkawkaGroup> query = job.CzkawkaResult.Groups;
+                if (!string.IsNullOrEmpty(needle))
+                {
+                    query = query.Where(delegate(CzkawkaGroup g)
+                    {
+                        if (g.HashOrKey != null && g.HashOrKey.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                        for (int i = 0; i < g.Files.Count; i++)
+                        {
+                            var f = g.Files[i];
+                            if ((f.FullPath != null && f.FullPath.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                                (f.Details != null && f.Details.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0))
+                                return true;
+                        }
+                        return false;
+                    });
+                }
+
+                if (string.Equals(sort, "copies", StringComparison.OrdinalIgnoreCase))
+                    query = query.OrderByDescending(g => g.FileCount).ThenByDescending(g => g.WastedBytes);
+                else if (string.Equals(sort, "size", StringComparison.OrdinalIgnoreCase))
+                    query = query.OrderByDescending(g => g.SizeBytes);
+                else
+                    query = query.OrderByDescending(g => g.WastedBytes).ThenByDescending(g => g.SizeBytes);
+
+                var filtered = query.ToList();
+                int total = filtered.Count;
+                var pageItems = filtered.Skip((page - 1) * pageSize).Take(pageSize).Select(delegate(CzkawkaGroup g)
+                {
+                    var gd = new Dictionary<string, object>();
+                    gd["groupId"] = g.GroupId;
+                    gd["sizeBytes"] = g.SizeBytes;
+                    gd["sha256"] = g.HashOrKey;
+                    gd["badge"] = g.Badge;
+                    gd["fileCount"] = g.FileCount;
+                    gd["wastedBytes"] = g.WastedBytes;
+                    var flist = new List<Dictionary<string, object>>(g.Files.Count);
+                    for (int i = 0; i < g.Files.Count; i++)
+                    {
+                        var f = g.Files[i];
+                        var fd = new Dictionary<string, object>();
+                        fd["fullPath"] = f.FullPath;
+                        fd["lastModified"] = f.LastModified;
+                        fd["details"] = f.Details;
+                        fd["sizeBytes"] = f.SizeBytes;
+                        flist.Add(fd);
+                    }
+                    gd["files"] = flist;
+                    return gd;
+                }).ToList();
 
                 res["total"] = total;
                 res["page"] = page;
@@ -2134,6 +2368,54 @@ namespace NasToolsGui
                 for (int f = 0; f < grp.Files.Count; f++)
                 {
                     sb.AppendLine("<li>" + WebUtility.HtmlEncode(grp.Files[f].FullPath) + "</li>");
+                }
+                sb.AppendLine("</ul></div>");
+            }
+            sb.AppendLine("</body></html>");
+            File.WriteAllText(htmlPath, sb.ToString(), new UTF8Encoding(true));
+        }
+
+        private void SaveCzkawkaReports(string[] roots, CzkawkaScanResult result, double durationSec, out string csvPath, out string htmlPath)
+        {
+            string ts = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            csvPath = Path.Combine(_reportsDir, "duplicates_czkawka_" + result.Mode + "_" + ts + ".csv");
+            htmlPath = Path.Combine(_reportsDir, "duplicates_czkawka_" + result.Mode + "_" + ts + ".html");
+
+            using (var sw = new StreamWriter(csvPath, false, new UTF8Encoding(true)))
+            {
+                sw.WriteLine("GroupId,Mode,FileCount,SizeBytes,WastedBytes,FullPath,LastModified,Details");
+                for (int g = 0; g < result.Groups.Count; g++)
+                {
+                    CzkawkaGroup grp = result.Groups[g];
+                    for (int f = 0; f < grp.Files.Count; f++)
+                    {
+                        CzkawkaFileItem cf = grp.Files[f];
+                        sw.WriteLine(string.Format("{0},{1},{2},{3},{4},\"{5}\",\"{6}\",\"{7}\"",
+                            grp.GroupId, result.Mode, grp.FileCount, cf.SizeBytes, grp.WastedBytes,
+                            (cf.FullPath ?? "").Replace("\"", "\"\""),
+                            (cf.LastModified ?? "").Replace("\"", "\"\""),
+                            (cf.Details ?? "").Replace("\"", "\"\"")));
+                    }
+                }
+            }
+
+            var sb = new StringBuilder();
+            sb.AppendLine("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>Czkawka Scan Report</title>");
+            sb.AppendLine("<style>body{font-family:Segoe UI,Arial,sans-serif;margin:24px;background:#0f172a;color:#e2e8f0}h1{color:#38bdf8}.grp{background:#1e293b;border:1px solid #334155;border-radius:8px;margin-bottom:12px;padding:12px}li{font-family:Consolas,monospace;font-size:13px}.det{color:#94a3b8;font-size:12px;margin-left:8px}</style></head><body>");
+            sb.AppendLine("<h1>Czkawka Scan Report (" + WebUtility.HtmlEncode(result.Mode) + ", Read-Only)</h1>");
+            sb.AppendLine(string.Format("<p>Targets: {0} | Groups/Items: {1:N0} | Duration: {2:N2}s</p>",
+                WebUtility.HtmlEncode(string.Join(", ", roots)), result.Groups.Count, durationSec));
+            for (int g = 0; g < result.Groups.Count && g < 2000; g++)
+            {
+                CzkawkaGroup grp = result.Groups[g];
+                sb.AppendLine(string.Format("<div class='grp'><strong>Group #{0}</strong> ({1}, {2} items)<ul>",
+                    grp.GroupId, WebUtility.HtmlEncode(grp.Badge), grp.FileCount));
+                for (int f = 0; f < grp.Files.Count; f++)
+                {
+                    var cf = grp.Files[f];
+                    sb.AppendLine("<li>" + WebUtility.HtmlEncode(cf.FullPath) +
+                        (string.IsNullOrEmpty(cf.Details) ? "" : ("<span class='det'>(" + WebUtility.HtmlEncode(cf.Details) + ")</span>")) +
+                        "</li>");
                 }
                 sb.AppendLine("</ul></div>");
             }

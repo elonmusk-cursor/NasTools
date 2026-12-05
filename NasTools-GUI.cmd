@@ -12,7 +12,7 @@ if not exist "%LOGDIR%" mkdir "%LOGDIR%"
 rem Check if NasToolsApp.exe needs building or rebuilding
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
   "$exe = '%EXE%';" ^
-  "$srcs = @('%~dp0lib\FastIndexer.cs','%~dp0gui\FolderPicker.cs','%~dp0gui\NasToolsHost.cs');" ^
+  "$srcs = @('%~dp0lib\FastIndexer.cs','%~dp0gui\FolderPicker.cs','%~dp0gui\CzkawkaIntegration.cs','%~dp0gui\NasToolsHost.cs');" ^
   "if (-not (Test-Path -LiteralPath $exe)) { exit 1 }" ^
   "$t = (Get-Item -LiteralPath $exe).LastWriteTimeUtc;" ^
   "foreach ($s in $srcs) { if ((Get-Item -LiteralPath $s).LastWriteTimeUtc -gt $t) { exit 1 } }" ^
@@ -33,7 +33,7 @@ if %ERRORLEVEL% NEQ 0 (
     /reference:System.Security.dll ^
     /reference:System.Management.dll ^
     /reference:Microsoft.VisualBasic.dll ^
-    "%~dp0lib\FastIndexer.cs" "%~dp0gui\FolderPicker.cs" "%~dp0gui\NasToolsHost.cs" > "%LOGDIR%\gui-build.log" 2>&1
+    "%~dp0lib\FastIndexer.cs" "%~dp0gui\FolderPicker.cs" "%~dp0gui\CzkawkaIntegration.cs" "%~dp0gui\NasToolsHost.cs" > "%LOGDIR%\gui-build.log" 2>&1
 
   if %ERRORLEVEL% NEQ 0 (
     type "%LOGDIR%\gui-build.log" >> "%ERRLOG%"

@@ -394,6 +394,16 @@
   function populateDuplicatePickers() {
     var sys = state.system;
     if (!sys) return;
+
+    var czkPill = $("dup-czk-status");
+    if (sys.czkawkaAvailable) {
+      czkPill.innerHTML = '<span class="badge badge-ok">Czkawka Ready</span>' +
+        (sys.ffmpegAvailable ? ' <span class="badge badge-ok">ffmpeg Ready</span>' : ' <span class="badge badge-muted">No ffmpeg (videos disabled)</span>');
+    } else {
+      czkPill.innerHTML = '<span class="badge badge-muted">Czkawka CLI not detected</span>';
+    }
+    updateDupModeUI();
+
     var box = $("dup-drive-checks");
     box.innerHTML = "";
     (sys.drives || []).forEach(function (d) {
@@ -424,6 +434,14 @@
     });
   }
 
+  function updateDupModeUI() {
+    var mode = $("dup-scan-mode").value;
+    $("dup-czk-image-opts").classList.toggle("hidden", mode !== "similar_images");
+    $("dup-czk-music-opts").classList.toggle("hidden", mode !== "similar_music");
+    var emptyLbl = $("dup-skip-empty").closest ? $("dup-skip-empty").closest("label") : $("dup-skip-empty").parentNode;
+    if (emptyLbl) emptyLbl.classList.toggle("hidden", mode !== "sha256");
+  }
+
   function startDuplicateScan() {
     var targets = [];
     var cbs = document.querySelectorAll(".dup-drive-cb");
@@ -439,14 +457,19 @@
       return;
     }
 
+    var scanMode = $("dup-scan-mode").value || "sha256";
     api("POST", "/api/duplicates/scan", {
       paths: targets,
       excludeDirs: parseCommaList($("dup-excludes").value),
       includeEmptyFiles: !$("dup-skip-empty").checked,
-      maxThreads: parseInt($("dup-threads").value, 10) || 4
+      maxThreads: parseInt($("dup-threads").value, 10) || 4,
+      scanMode: scanMode,
+      imageMaxDiff: parseInt($("dup-img-diff").value, 10) || 5,
+      imageHashSize: parseInt($("dup-img-hashsize").value, 10) || 16,
+      musicMethod: $("dup-music-method").value || "TAGS"
     }).then(function (job) {
       trackActiveJob(job);
-      toast("Read-only duplicate scan started...", "");
+      toast("Read-only scan started (" + scanMode + ")...", "");
     }).catch(function (err) { toast(err.message, "err"); });
   }
 
@@ -490,17 +513,25 @@
           items.forEach(function (g) {
             var grp = document.createElement("div");
             grp.className = "dup-group";
+            var badgeTxt = g.badge ? (escapeHtml(g.badge) + " #" + g.groupId) : ("Group #" + g.groupId);
+            var sizePart = g.sizeBytes > 0 ? (formatBytes(g.sizeBytes) + (g.fileCount > 1 ? " each" : "")) : "";
             var head =
               '<div class="dup-group-head">' +
-                '<div><span class="badge badge-info">Group #' + g.groupId + '</span> &nbsp;' +
-                g.fileCount + ' copies &bull; ' + formatBytes(g.sizeBytes) + ' each &bull; ' +
-                '<strong style="color:var(--amber)">Wasted: ' + formatBytes(g.wastedBytes) + '</strong></div>' +
-                '<div class="mono muted">' + escapeHtml((g.sha256 || "").slice(0, 14)) + '…</div>' +
+                '<div><span class="badge badge-info">' + badgeTxt + '</span> &nbsp;' +
+                g.fileCount + (g.fileCount === 1 ? ' item' : ' items') +
+                (sizePart ? (' &bull; ' + sizePart) : '') +
+                (g.wastedBytes > 0 ? (' &bull; <strong style="color:var(--amber)">Reclaimable: ' + formatBytes(g.wastedBytes) + '</strong>') : '') +
+                '</div>' +
+                '<div class="mono muted">' + escapeHtml((g.sha256 || "").slice(0, 24)) + '</div>' +
               '</div>';
             var rows = (g.files || []).map(function (f) {
+              var metaLine = [];
+              if (f.lastModified) metaLine.push("Modified: " + f.lastModified);
+              if (f.sizeBytes > 0 && f.sizeBytes !== g.sizeBytes) metaLine.push(formatBytes(f.sizeBytes));
+              if (f.details) metaLine.push(f.details);
               return '<div class="dup-file-row">' +
                 '<div><div class="dup-file-path">' + escapeHtml(f.fullPath) + '</div>' +
-                '<div class="muted" style="font-size:11.5px">Modified: ' + escapeHtml(f.lastModified) + '</div></div>' +
+                '<div class="muted" style="font-size:11.5px">' + escapeHtml(metaLine.join(" • ")) + '</div></div>' +
                 '<div class="row-gap">' +
                   '<button class="btn btn-secondary btn-sm" data-open="' + escapeHtml(f.fullPath) + '">Open Folder</button>' +
                   '<button class="btn btn-ghost btn-sm" data-copy="' + escapeHtml(f.fullPath) + '">Copy</button>' +
@@ -935,6 +966,7 @@
     $("sync-filter-sort").addEventListener("change", function () { state.syncPage = 1; fetchSyncPreviewPage(); });
 
     // Duplicates bindings
+    $("dup-scan-mode").addEventListener("change", updateDupModeUI);
     $("btn-dup-add-folder").onclick = function () {
       pickFolder($("dup-extra-path").value || "E:\\", "Choose Folder to Scan for Duplicates", function (p) {
         if (state.dupCustomPaths.indexOf(p) < 0) state.dupCustomPaths.push(p);

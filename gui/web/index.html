@@ -276,6 +276,51 @@
           </header>
 
           <div class="card">
+            <div class="row-between wrap-gap mb-12">
+              <div style="flex:1;min-width:260px">
+                <label class="field-label">Scan Mode</label>
+                <select id="dup-scan-mode" class="input">
+                  <option value="sha256" selected>Exact Duplicates — Built-in (SHA-256, Zero Dependencies)</option>
+                  <option value="exact_cached">Exact Duplicates — Czkawka Fast Cached (BLAKE3)</option>
+                  <option value="similar_images">Similar Photos — Czkawka Visual Match (Resized / Re-saved)</option>
+                  <option value="similar_music">Similar Music — Czkawka (Same Song / Tags / Audio)</option>
+                  <option value="similar_videos">Similar Videos — Czkawka (Requires ffmpeg)</option>
+                  <option value="broken_files">Broken / Corrupt Media &amp; Archives — Czkawka</option>
+                  <option value="empty_folders">Empty Folders — Czkawka</option>
+                </select>
+              </div>
+              <div id="dup-czk-status" class="muted" style="font-size:12px;padding-top:18px"></div>
+            </div>
+
+            <div id="dup-czk-image-opts" class="adv-drawer hidden" style="margin-top:0;margin-bottom:14px">
+              <div class="two-col">
+                <div>
+                  <label class="field-label">Visual Match Strictness (0 = Strictest, 40 = Loosest)</label>
+                  <select id="dup-img-diff" class="input">
+                    <option value="5">Very Strict (5) — Near identical</option>
+                    <option value="15" selected>Balanced (15) — Re-compressed / WhatsApp / PNG↔JPG</option>
+                    <option value="25">Relaxed (25) — Resized / Minor crops</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label">Photo Detail Level</label>
+                  <select id="dup-img-hashsize" class="input">
+                    <option value="8">Fast (8)</option>
+                    <option value="16" selected>Balanced (16)</option>
+                    <option value="32">High Detail (32)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div id="dup-czk-music-opts" class="adv-drawer hidden" style="margin-top:0;margin-bottom:14px">
+              <label class="field-label">Music Comparison Mode</label>
+              <select id="dup-music-method" class="input">
+                <option value="TAGS" selected>By Song Title &amp; Artist Tags (Very Fast)</option>
+                <option value="CONTENT">By Audio Fingerprint (Catches untagged MP3s)</option>
+              </select>
+            </div>
+
             <label class="field-label">Select Drives or Folders to Scan</label>
             <div id="dup-drive-checks" class="drive-check-grid"></div>
             <div class="input-row mt-12">

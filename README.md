@@ -58,6 +58,13 @@ Scans a drive using **Size grouping → 64 KB Head+Tail QuickHash → Full SHA-2
 ```
 Reports are saved to `D:\Softwares\NasTools\reports\`.
 
+### Optional: Czkawka Similar Photos, Music, Videos & Cached Scans
+If `windows_czkawka_cli.exe` (`winget install qarmin.czkawka.cli`) is installed, **Find Duplicates** in the GUI (and `Scan-MediaCzkawka.ps1` / Option `6` in `NasTools.cmd`) also unlocks:
+- **Exact Duplicates — Czkawka Fast Cached (BLAKE3)** (persists hashes across runs)
+- **Similar Photos** (perceptual match across resized/re-saved/WhatsApp photos)
+- **Similar Music** (by ID3 tags or audio fingerprint)
+- **Similar Videos** (requires `ffmpeg`), **Broken / Corrupt Files**, and **Empty Folders**
+
 ---
 
 ## 3. Master File List & Fast Copy (No Full Volume Re-Scan)
