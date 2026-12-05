@@ -5,7 +5,6 @@
     view: "sync",
     system: null,
     catalogs: [],
-    reports: [],
     syncMode: "copy",
     shareMode: "StagingOnly",
     activeJobId: null,
@@ -20,8 +19,8 @@
     dupCustomPaths: [],
     ctxPath: "",
     panes: {
-      left: { path: "D:\\NAS_Staging", catalogId: "", subPath: "", offline: false, items: [], parentPath: null, sortCol: "name", sortAsc: true, selected: "" },
-      right: { path: "", catalogId: "", subPath: "", offline: false, items: [], parentPath: null, sortCol: "name", sortAsc: true, selected: "" }
+      left: { path: "D:\\NAS_Staging", catalogId: "", subPath: "", offline: false, items: [], parentPath: null, sortCol: "name", sortAsc: true, selected: "", filter: "" },
+      right: { path: "", catalogId: "", subPath: "", offline: false, items: [], parentPath: null, sortCol: "name", sortAsc: true, selected: "", filter: "" }
     }
   };
 
@@ -53,14 +52,18 @@
     return Math.floor(s / 86400) + "d ago";
   }
 
-  function addLog(msg) {
-    var now = new Date();
-    var ts = now.toTimeString().slice(0, 8);
-    state.logs.push("[" + ts + "] " + msg);
+  function addLog(msg, level) {
+    var ts = new Date().toTimeString().slice(0, 8);
+    var lvl = level || (msg.indexOf("ERR") === 0 ? "err" : (msg.indexOf("SKIP") >= 0 ? "warn" : "info"));
+    state.logs.push({ ts: ts, msg: msg, level: lvl });
     if (state.logs.length > 300) state.logs.shift();
     var el = $("dock-log-lines");
     if (el) {
-      el.textContent = state.logs.join("\n");
+      var div = document.createElement("div");
+      div.className = "log-line " + (lvl === "err" ? "log-err" : (lvl === "ok" ? "log-ok" : (lvl === "warn" ? "log-warn" : "log-cmd")));
+      div.textContent = "[" + ts + "] " + msg;
+      el.appendChild(div);
+      while (el.children.length > 300) el.removeChild(el.firstChild);
       el.scrollTop = el.scrollHeight;
     }
   }
@@ -68,7 +71,7 @@
   function copyText(text) {
     if (!text) return;
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(function () { addLog("Copied: " + text); });
+      navigator.clipboard.writeText(text).then(function () { addLog("Copied: " + text, "ok"); });
     } else {
       var ta = document.createElement("textarea");
       ta.value = text;
@@ -76,7 +79,7 @@
       ta.select();
       document.execCommand("copy");
       document.body.removeChild(ta);
-      addLog("Copied: " + text);
+      addLog("Copied: " + text, "ok");
     }
   }
 
@@ -138,6 +141,12 @@
     $("bottom-dock").classList.remove("collapsed");
   }
 
+  function updateDockTabCounts() {
+    $("dock-tab-queue").textContent = "Active / Queue (" + state.previewQueue.length + ")";
+    $("dock-tab-skipped").textContent = "Skipped (Duplicates) (" + state.previewSkipped.length + ")";
+    $("dock-tab-completed").textContent = "Completed (" + state.completedJobs.length + ")";
+  }
+
   // ---------------- System Status & Status Bar ----------------
   function loadSystemStatus() {
     return Promise.all([
@@ -153,14 +162,13 @@
       populateSharingPickers();
       renderNasRightTables();
 
-      // Initialize Right Pane on first load to external/catalog or non-system drive
       if (!state.panes.right.path && !state.panes.right.catalogId) {
         pickDefaultRightPane();
       }
       refreshPane("left");
       refreshPane("right");
     }).catch(function (err) {
-      addLog("ERR system status: " + err.message);
+      addLog("ERR system status: " + err.message, "err");
     });
   }
 
@@ -216,22 +224,23 @@
       var bar = $(side + "-drive-bar");
       bar.innerHTML = "";
       if (side === "left") {
-        addDrvBtn(bar, "Inbox", state.panes.left.path === "D:\\NAS_Staging", false, function () {
+        addDrvBtn(bar, "Inbox", state.panes.left.path === "D:\\NAS_Staging", false, null, function () {
           setPaneLivePath("left", "D:\\NAS_Staging");
-        });
+        }, "D:\\NAS_Staging");
       }
       drives.forEach(function (d) {
         var active = !state.panes[side].offline &&
           state.panes[side].path.toUpperCase().indexOf(d.rootPath.toUpperCase()) === 0;
-        addDrvBtn(bar, d.driveLetter + ":", active, false, function () {
+        var pct = d.totalBytes > 0 ? Math.round((d.usedBytes / d.totalBytes) * 100) : 0;
+        addDrvBtn(bar, d.driveLetter + ":", active, false, pct, function () {
           setPaneLivePath(side, d.rootPath);
-        }, d.volumeLabel + " (" + fmtBytes(d.freeBytes) + " free)");
+        }, d.volumeLabel + " — " + fmtBytes(d.freeBytes) + " free / " + fmtBytes(d.totalBytes));
       });
       if (side === "right") {
         state.catalogs.forEach(function (c) {
           if (!c.isMounted && c.hasCatalog) {
             var active = state.panes.right.offline && state.panes.right.catalogId === c.safeId;
-            addDrvBtn(bar, c.safeId.split("_")[0] + " [OFF]", active, true, function () {
+            addDrvBtn(bar, c.safeId.split("_")[0] + " [OFF]", active, true, null, function () {
               state.panes.right.offline = true;
               state.panes.right.catalogId = c.safeId;
               state.panes.right.subPath = "";
@@ -246,11 +255,14 @@
     });
   }
 
-  function addDrvBtn(container, label, active, isOffline, onClick, title) {
+  function addDrvBtn(container, label, active, isOffline, capPct, onClick, title) {
     var b = document.createElement("button");
     b.type = "button";
     b.className = "drv-btn" + (active ? " active" : "") + (isOffline ? " offline" : "");
-    b.textContent = label;
+    var capHtml = (capPct !== null && capPct !== undefined)
+      ? ('<span class="drv-cap"><span class="drv-cap-fill' + (capPct > 90 ? ' warn' : '') + '" style="width:' + capPct + '%"></span></span>')
+      : '';
+    b.innerHTML = '<span>' + esc(label) + '</span>' + capHtml;
     if (title) b.title = title;
     b.onclick = onClick;
     container.appendChild(b);
@@ -281,34 +293,54 @@
     api("GET", url).then(function (data) {
       p.parentPath = data.parentPath;
       p.items = data.items || [];
+      p.lastData = data;
       renderPaneTable(side, data);
     }).catch(function (err) {
       $(side + "-tbody").innerHTML = '<tr><td colspan="4" class="muted">' + esc(err.message) + "</td></tr>";
     });
   }
 
+  function updateSortIndicators(side) {
+    var p = state.panes[side];
+    ["name", "size", "modified", "status"].forEach(function (col) {
+      var el = $("sort-" + side + "-" + col);
+      if (!el) return;
+      el.innerHTML = (p.sortCol === col) ? (p.sortAsc ? "&#9652;" : "&#9662;") : "";
+    });
+  }
+
   function renderPaneTable(side, data) {
     var p = state.panes[side];
+    updateSortIndicators(side);
     var tbody = $(side + "-tbody");
     tbody.innerHTML = "";
 
-    if (!data.exists) {
-      tbody.innerHTML = '<tr><td colspan="4" class="muted">' + esc(data.error || "Folder not found") + "</td></tr>";
+    if (!data || !data.exists) {
+      tbody.innerHTML = '<tr><td colspan="4" class="muted">' + esc((data && data.error) || "Folder not found") + "</td></tr>";
       $(side + "-foot").textContent = "Not found";
       return;
     }
 
-    var sorted = p.items.slice().sort(function (a, b) {
+    var needle = (p.filter || "").toLowerCase();
+    var filtered = needle
+      ? p.items.filter(function (it) { return String(it.name || "").toLowerCase().indexOf(needle) >= 0; })
+      : p.items.slice();
+
+    var sorted = filtered.sort(function (a, b) {
       if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
       var dir = p.sortAsc ? 1 : -1;
       if (p.sortCol === "size") return (Number(a.size) - Number(b.size)) * dir;
       if (p.sortCol === "modified") return ((a.modifiedTicks || 0) - (b.modifiedTicks || 0)) * dir;
-      if (p.sortCol === "status") return String(a.status || "").localeCompare(String(b.status || "")) * dir;
+      if (p.sortCol === "status") {
+        var sa = (side === "left" && !a.isDir && state.previewStatusMap[a.fullPath]) ? state.previewStatusMap[a.fullPath] : (a.status || "");
+        var sb = (side === "left" && !b.isDir && state.previewStatusMap[b.fullPath]) ? state.previewStatusMap[b.fullPath] : (b.status || "");
+        return String(sa).localeCompare(String(sb)) * dir;
+      }
       return String(a.name || "").localeCompare(String(b.name || "")) * dir;
     });
 
     if (sorted.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="4" class="muted">Empty folder</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="4" class="muted">' + (needle ? "No matches" : "Empty folder") + '</td></tr>';
     } else {
       var frag = document.createDocumentFragment();
       sorted.forEach(function (it) {
@@ -316,12 +348,12 @@
         if (it.isDir) tr.className = "dir-row";
         if (p.selected === it.fullPath) tr.classList.add("selected");
 
-        var tagHtml = "";
-        if (side === "left" && !it.isDir && state.previewStatusMap[it.fullPath]) {
-          tagHtml = renderStatusTag(state.previewStatusMap[it.fullPath]);
-        } else if (it.status) {
-          tagHtml = renderStatusTag(it.status);
-        }
+        var st = (side === "left" && !it.isDir && state.previewStatusMap[it.fullPath]) ? state.previewStatusMap[it.fullPath] : (it.status || "");
+        if (st === "New" || st === "NEW") tr.classList.add("row-new");
+        else if (st === "DuplicateOnDestination" || st === "DuplicateInBatch" || st === "DUP") tr.classList.add("row-dup");
+        else if (st === "InUse" || st === "IN-USE") tr.classList.add("row-inuse");
+
+        var tagHtml = st ? renderStatusTag(st) : "";
 
         var ico = it.isDir
           ? '<svg class="ico-dir" width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3.2l1.2 1.5H13.5A1.5 1.5 0 0 1 15 5v7.5A1.5 1.5 0 0 1 13.5 14h-11A1.5 1.5 0 0 1 1 12.5z"/></svg>'
@@ -364,7 +396,7 @@
       tbody.appendChild(frag);
     }
 
-    var modeTag = data.offline ? " [OFFLINE CATALOG]" : "";
+    var modeTag = data.offline ? " [OFFLINE]" : "";
     var truncTag = data.truncated ? " (first 2,500)" : "";
     $(side + "-foot").textContent = (data.dirCount || 0) + " dirs, " + (data.fileCount || 0) + " files • " + fmtBytes(data.totalBytes || 0) + modeTag + truncTag;
   }
@@ -392,31 +424,16 @@
   function pickFolder(initial, title, cb) {
     api("POST", "/api/system/pick-folder", { initialPath: initial || "D:\\", title: title || "Select Folder" })
       .then(function (r) { if (!r.cancelled && r.path) cb(r.path); })
-      .catch(function (e) { addLog("ERR picker: " + e.message); });
+      .catch(function (e) { addLog("ERR picker: " + e.message, "err"); });
   }
 
   // ---------------- Sync Preview & Run ----------------
-  function getSyncTargetRoot() {
-    var r = state.panes.right;
-    if (r.offline && r.catalogId) {
-      for (var i = 0; i < state.catalogs.length; i++) {
-        if (state.catalogs[i].safeId === r.catalogId && state.catalogs[i].driveLetter) {
-          return state.catalogs[i].driveLetter + ":\\";
-        }
-      }
-      // Fallback: pass Drive letter or local catalog root? Check-Incoming needs targetPath; check if catalogId belongs to a drive
-      var parts = r.catalogId.split("_");
-      return r.catalogId;
-    }
-    return $("right-path").value.trim();
-  }
-
   function startSyncPreview() {
     var src = $("left-path").value.trim();
     var r = state.panes.right;
     var catId = (r.offline && r.catalogId) ? r.catalogId : "";
     var dst = catId ? "" : $("right-path").value.trim();
-    if (!src || (!dst && !catId)) { addLog("Select source and destination first."); return; }
+    if (!src || (!dst && !catId)) { addLog("Select source and destination first.", "warn"); return; }
     api("POST", "/api/sync/preview", {
       sourcePath: src,
       targetPath: dst,
@@ -424,15 +441,15 @@
       excludeDirs: parseCommaList($("set-excludes").value)
     }).then(function (job) {
       trackJob(job);
-      addLog("Started Preview: " + src + " -> " + (catId ? ("[" + catId + "]") : dst));
-    }).catch(function (e) { addLog("ERR preview: " + e.message); });
+      addLog("Preview: " + src + " -> " + (catId ? ("[" + catId + "]") : dst), "info");
+    }).catch(function (e) { addLog("ERR preview: " + e.message, "err"); });
   }
 
   function startSyncRun() {
     var src = $("left-path").value.trim();
     var dst = $("right-path").value.trim();
     if (!src || !dst || state.panes.right.offline) {
-      addLog("ERR: Connect destination drive to sync.");
+      addLog("ERR: Connect destination drive to sync.", "err");
       return;
     }
     var moveMode = state.syncMode === "move";
@@ -450,8 +467,8 @@
       excludeDirs: parseCommaList($("set-excludes").value)
     }).then(function (job) {
       trackJob(job);
-      addLog("Started Sync (" + state.syncMode.toUpperCase() + "): " + src + " -> " + dst);
-    }).catch(function (e) { addLog("ERR sync: " + e.message); });
+      addLog("Sync (" + state.syncMode.toUpperCase() + "): " + src + " -> " + dst, "info");
+    }).catch(function (e) { addLog("ERR sync: " + e.message, "err"); });
   }
 
   function populatePreviewDockAndTags(job) {
@@ -467,7 +484,6 @@
       state.previewQueue = [];
       state.previewSkipped = [];
 
-      var srcBase = $("left-path").value.trim().replace(/[\\\/]+$/, "");
       items.forEach(function (it) {
         if (it.SourceFullPath) state.previewStatusMap[it.SourceFullPath] = it.Status;
         if (it.Status === "New") state.previewQueue.push(it);
@@ -476,6 +492,7 @@
 
       renderDockQueue();
       renderDockSkipped();
+      updateDockTabCounts();
       refreshPane("left");
       if (state.previewSkipped.length > 0 && state.previewQueue.length === 0) switchDockTab("skipped");
       else switchDockTab("queue");
@@ -485,14 +502,21 @@
   function renderDockQueue() {
     var tb = $("dock-queue-tbody");
     tb.innerHTML = "";
+    var targetLabel = $("right-path").value.trim() || "Target";
     if (state.previewQueue.length === 0) {
-      tb.innerHTML = '<tr><td colspan="4" class="muted">No pending files</td></tr>';
+      tb.innerHTML = '<tr><td colspan="6" class="muted">No queued files</td></tr>';
       return;
     }
     var frag = document.createDocumentFragment();
     state.previewQueue.slice(0, 300).forEach(function (it) {
       var tr = document.createElement("tr");
-      tr.innerHTML = '<td>' + renderStatusTag("NEW") + '</td><td class="mono">' + esc(it.SourceRelativePath) + '</td><td class="num">' + fmtBytes(it.Size) + '</td><td class="muted">Ready</td>';
+      tr.innerHTML =
+        '<td>' + renderStatusTag("NEW") + '</td>' +
+        '<td class="mono">' + esc(it.SourceRelativePath) + '</td>' +
+        '<td style="text-align:center" class="muted">&rarr;</td>' +
+        '<td class="mono muted">' + esc(targetLabel) + '</td>' +
+        '<td class="num">' + fmtBytes(it.Size) + '</td>' +
+        '<td><div class="q-bar"><div class="q-track"><div class="q-fill" style="width:0%"></div></div><span class="muted">Queued</span></div></td>';
       frag.appendChild(tr);
     });
     tb.appendChild(frag);
@@ -526,7 +550,7 @@
       var msg = (j.progress && j.progress.Message) ? j.progress.Message : (j.errorMessage || "");
       var dur = (j.summary && j.summary.durationSec !== undefined) ? (j.summary.durationSec + "s") : "";
       var tr = document.createElement("tr");
-      tr.innerHTML = '<td>' + tag + '</td><td>' + esc(j.title) + '</td><td class="muted">' + esc(msg) + '</td><td class="tabular muted">' + esc(dur) + '</td>';
+      tr.innerHTML = '<td>' + tag + '</td><td>' + esc(j.title) + '</td><td class="muted">' + esc(msg) + '</td><td class="num muted">' + esc(dur) + '</td>';
       tb.appendChild(tr);
     });
   }
@@ -563,7 +587,7 @@
     var cbs = document.querySelectorAll(".dup-drive-cb");
     for (var i = 0; i < cbs.length; i++) if (cbs[i].checked) targets.push(cbs[i].value);
     state.dupCustomPaths.forEach(function (p) { if (targets.indexOf(p) < 0) targets.push(p); });
-    if (targets.length === 0) { addLog("Select at least one drive or folder to scan."); return; }
+    if (targets.length === 0) { addLog("Select at least one drive or folder to scan.", "warn"); return; }
 
     var scanMode = $("dup-scan-mode").value;
     api("POST", "/api/duplicates/scan", {
@@ -577,8 +601,8 @@
       musicMethod: $("set-music-method").value || "TAGS"
     }).then(function (job) {
       trackJob(job);
-      addLog("Scan started (" + scanMode + "): " + targets.join(", "));
-    }).catch(function (e) { addLog("ERR scan: " + e.message); });
+      addLog("Scan (" + scanMode + "): " + targets.join(", "), "info");
+    }).catch(function (e) { addLog("ERR scan: " + e.message, "err"); });
   }
 
   function loadDuplicateResults(job) {
@@ -654,7 +678,7 @@
     }).catch(function () {});
   }
 
-  // ---------------- Drive Catalogs View ----------------
+  // ---------------- Drive Catalogs View (Spacedrive style) ----------------
   function loadCatalogs() {
     api("GET", "/api/catalog/list").then(function (list) {
       state.catalogs = list || [];
@@ -666,6 +690,11 @@
   function renderCatalogTable() {
     var tb = $("catalog-tbody");
     tb.innerHTML = "";
+    var drivesByLetter = {};
+    ((state.system && state.system.drives) || []).forEach(function (d) {
+      drivesByLetter[d.driveLetter] = d;
+    });
+
     var readyCount = 0;
     state.catalogs.forEach(function (c) {
       var cs = c.stats;
@@ -674,13 +703,24 @@
       if (c.hasCatalog && cs) {
         statusTag = cs.mode === "Full" ? '<span class="tag tag-new">FULL SHA-256</span>' : (cs.mode === "Hybrid" ? '<span class="tag tag-info">HYBRID</span>' : '<span class="tag tag-dup">METADATA</span>');
       }
+
+      var capHtml = '<span class="muted">Offline</span>';
+      var drv = c.driveLetter ? drivesByLetter[c.driveLetter] : null;
+      if (drv && drv.totalBytes > 0) {
+        var pct = Math.round((drv.usedBytes / drv.totalBytes) * 100);
+        capHtml = '<div class="cap-wrap"><div class="cap-bar"><div class="cap-fill' + (pct > 90 ? ' warn' : '') + '" style="width:' + pct + '%"></div></div><span class="tabular muted">' + pct + '%</span></div>';
+      }
+
+      var dotHtml = '<span class="dot ' + (c.isMounted ? 'dot-on' : 'dot-off') + '"></span>';
       var actions = c.isMounted && c.targetPath
         ? '<button class="btn btn-xs" data-cat-fast="' + esc(c.targetPath) + '">Update</button> <button class="btn btn-xs" data-cat-full="' + esc(c.targetPath) + '">Full Hash</button>'
-        : '<span class="muted">Offline</span>';
+        : '<span class="muted">Unplugged</span>';
+
       var tr = document.createElement("tr");
       tr.innerHTML =
-        '<td><strong>' + esc(c.name) + '</strong> ' + (c.driveLetter ? ('(' + esc(c.driveLetter) + ':)') : '') + '</td>' +
+        '<td>' + dotHtml + '<strong>' + esc(c.name) + '</strong> ' + (c.driveLetter ? ('(' + esc(c.driveLetter) + ':)') : '') + '</td>' +
         '<td class="mono muted">' + esc(c.serialNumber || "") + '</td>' +
+        '<td>' + capHtml + '</td>' +
         '<td>' + statusTag + '</td>' +
         '<td class="num">' + (cs ? Number(cs.totalFiles || 0).toLocaleString() : "—") + '</td>' +
         '<td class="num">' + (cs ? fmtBytes(cs.totalBytes || 0) : "—") + '</td>' +
@@ -703,8 +743,8 @@
       maxThreads: parseInt($("set-threads").value, 10) || 4
     }).then(function (job) {
       trackJob(job);
-      addLog("Catalog update (" + (metadataOnly ? "Metadata" : "Full SHA-256") + "): " + targetPath);
-    }).catch(function (e) { addLog("ERR catalog: " + e.message); });
+      addLog("Catalog (" + (metadataOnly ? "Metadata" : "Full SHA-256") + "): " + targetPath, "info");
+    }).catch(function (e) { addLog("ERR catalog: " + e.message, "err"); });
   }
 
   // ---------------- NAS Share View ----------------
@@ -736,7 +776,7 @@
     var pwd = createUser ? $("share-password").value : "";
     var pwd2 = createUser ? $("share-password-confirm").value : "";
     if (createUser && (!user || !pwd || pwd !== pwd2)) {
-      addLog("ERR NAS Setup: Check username and matching passwords.");
+      addLog("ERR NAS Setup: Check username and matching passwords.", "err");
       return;
     }
     var btn = $("btn-apply-sharing");
@@ -753,13 +793,13 @@
       var logBox = $("share-setup-log");
       logBox.classList.remove("hidden");
       logBox.textContent = (res.logs && res.logs.length) ? res.logs.join("\n") : (res.message || "");
-      addLog(res.message || "NAS setup finished.");
+      addLog(res.message || "NAS setup finished.", res.ok ? "ok" : "warn");
       if (res.ok) {
         $("share-password").value = "";
         $("share-password-confirm").value = "";
         loadSystemStatus();
       }
-    }).catch(function (e) { addLog("ERR NAS Setup: " + e.message); })
+    }).catch(function (e) { addLog("ERR NAS Setup: " + e.message, "err"); })
       .finally(function () { btn.disabled = false; });
   }
 
@@ -810,6 +850,7 @@
     $("dock-progress").classList.toggle("hidden", !running);
     $("btn-sync-cancel").classList.toggle("hidden", !(running && (job.type === "sync_preview" || job.type === "sync_run")));
     $("btn-dup-cancel").classList.toggle("hidden", !(running && job.type === "duplicate_scan"));
+    $("sb-led").className = "led " + (running ? "led-busy" : "led-ok");
 
     if (running) {
       var p = job.progress || {};
@@ -843,9 +884,10 @@
 
     state.completedJobs.unshift(job);
     renderDockCompleted();
+    updateDockTabCounts();
 
     var msg = (job.progress && job.progress.Message) ? job.progress.Message : (job.errorMessage || job.status);
-    addLog("[" + job.status.toUpperCase() + "] " + job.title + " — " + msg);
+    addLog("[" + job.status.toUpperCase() + "] " + job.title + " — " + msg, job.status === "completed" ? "ok" : (job.status === "cancelled" ? "warn" : "err"));
 
     if (evName === "job_completed") {
       if (job.type === "sync_preview") populatePreviewDockAndTags(job);
@@ -892,7 +934,6 @@
   }
 
   function initSplitters() {
-    // Vertical dual-pane splitter
     var vs = $("pane-splitter");
     vs.onmousedown = function (e) {
       e.preventDefault();
@@ -911,7 +952,6 @@
       document.addEventListener("mouseup", onUp);
     };
 
-    // Horizontal dock splitter
     var hs = $("dock-splitter");
     hs.onmousedown = function (e) {
       e.preventDefault();
@@ -953,18 +993,18 @@
 
     $("btn-global-refresh").onclick = loadSystemStatus;
 
-    // Settings Modal
     $("btn-open-settings").onclick = function () { $("settings-modal").classList.remove("hidden"); };
     $("btn-close-settings").onclick = function () { $("settings-modal").classList.add("hidden"); };
-    $("btn-save-settings").onclick = function () { $("settings-modal").classList.add("hidden"); addLog("Settings updated."); };
+    $("btn-save-settings").onclick = function () { $("settings-modal").classList.add("hidden"); addLog("Settings saved.", "ok"); };
 
-    // Pane controls
     $("left-up").onclick = function () { paneGoUp("left"); };
     $("right-up").onclick = function () { paneGoUp("right"); };
     $("left-browse").onclick = function () { pickFolder($("left-path").value, "Source Folder", function (p) { setPaneLivePath("left", p); }); };
-    $("right-browse").onclick = function () { pickFolder($("right-path").value, "Destination Drive", function (p) { setPaneLivePath("right", p); }); };
+    $("right-browse").onclick = function () { pickFolder($("right-path").value, "Target Drive", function (p) { setPaneLivePath("right", p); }); };
     $("left-path").onkeydown = function (e) { if (e.key === "Enter") setPaneLivePath("left", this.value.trim()); };
     $("right-path").onkeydown = function (e) { if (e.key === "Enter") setPaneLivePath("right", this.value.trim()); };
+    $("left-filter").oninput = function () { state.panes.left.filter = this.value; renderPaneTable("left", state.panes.left.lastData); };
+    $("right-filter").oninput = function () { state.panes.right.filter = this.value; renderPaneTable("right", state.panes.right.lastData); };
 
     var sortHeaders = document.querySelectorAll("th.sortable");
     for (var k = 0; k < sortHeaders.length; k++) {
@@ -974,18 +1014,16 @@
         var p = state.panes[side];
         if (p.sortCol === col) p.sortAsc = !p.sortAsc;
         else { p.sortCol = col; p.sortAsc = true; }
-        refreshPane(side);
+        renderPaneTable(side, p.lastData);
       };
     }
 
-    // Sync controls
     $("sync-mode-copy").onclick = function () { state.syncMode = "copy"; this.classList.add("active"); $("sync-mode-move").classList.remove("active"); };
     $("sync-mode-move").onclick = function () { state.syncMode = "move"; this.classList.add("active"); $("sync-mode-copy").classList.remove("active"); };
     $("btn-sync-preview").onclick = startSyncPreview;
     $("btn-sync-run").onclick = startSyncRun;
     $("btn-sync-cancel").onclick = function () { if (state.activeJobId) api("POST", "/api/jobs/" + state.activeJobId + "/cancel", {}); };
 
-    // Duplicates controls
     $("btn-dup-add-folder").onclick = function () {
       pickFolder("E:\\", "Scan Folder", function (p) {
         if (state.dupCustomPaths.indexOf(p) < 0) state.dupCustomPaths.push(p);
@@ -1001,11 +1039,9 @@
       this.value = "";
     };
 
-    // Catalog controls
     $("btn-catalog-custom").onclick = function () { pickFolder("F:\\", "Catalog Folder", function (p) { startCatalog(p, true); }); };
     $("btn-catalog-refresh").onclick = loadCatalogs;
 
-    // Sharing controls
     var radios = document.querySelectorAll('input[name="shareMode"]');
     for (var m = 0; m < radios.length; m++) {
       radios[m].onchange = function () { state.shareMode = this.value; updateShareModeUI(); renderNasRightTables(); };
@@ -1016,12 +1052,10 @@
     $("share-staging-name").oninput = renderNasRightTables;
     $("share-ssd-name").oninput = renderNasRightTables;
 
-    // Context menu
     document.addEventListener("click", hideContextMenu);
     $("ctx-open-explorer").onclick = function () { api("POST", "/api/system/open-folder", { path: state.ctxPath }); };
     $("ctx-copy-path").onclick = function () { copyText(state.ctxPath); };
 
-    // Keyboard shortcuts (F5 refresh, Esc close/cancel)
     document.addEventListener("keydown", function (e) {
       if (e.key === "F5") {
         e.preventDefault();
@@ -1044,13 +1078,14 @@
       }
     });
 
-    addLog("NasTools ready.");
+    addLog("NasTools ready.", "ok");
     connectSse();
     loadSystemStatus();
     loadPastReports();
     renderDockQueue();
     renderDockSkipped();
     renderDockCompleted();
+    updateDockTabCounts();
   }
 
   document.addEventListener("DOMContentLoaded", init);
